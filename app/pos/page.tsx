@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { db, type Product, type SaleItem, type Customer, type Credit, type ShopModules, getSettings } from '@/lib/db';
+import { db, type Product, type SaleItem, type Customer, type Credit, type Quotation, type ShopModules, getSettings, getActiveCashSessionId } from '@/lib/db';
+import Link from 'next/link';
 import { roundQty, formatQty, formatLevels, hasRecipe, expandDeductions } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { tierFor, effectiveTierSpend, resolveLoyaltySettings, earnPointsFor, type LoyaltySettings, DEFAULT_LOYALTY } from '@/lib/loyalty';
@@ -25,7 +26,61 @@ import { BarcodeScanner } from '@/components/BarcodeScanner';
 // Sale receipts are printed by lib/print.ts (printSaleReceipt, v2.6).
 
 // ── Memoised product card ─────────────────────────────────────
-function lineKeyOf(item: SaleItem): string { return item.lineKey ?? item.productId; }
+// Bug 1 root: Dexie ++id keys are NUMBERS at runtime while the
+// Product.id interface says string, so catalog cart lines carry
+// numeric productId/lineKey values. lineKeyOf always returns a
+// string; every string operation on a productId MUST go through
+// String() first (see the updateQuantity/picker/lineProduct sites).
+function lineKeyOf(item: SaleItem): string { return String(item.lineKey ?? item.productId); }
+// Sithu class 1: 'svc_'/'area_' line ids used bare Date.now() — a
+// same-millisecond double-tap collided. The module counter keeps
+// the prefix (the sync serializer keys on 'svc_') and guarantees
+// uniqueness inside the session.
+let lineIdCounter = 0;
+function nextLineId(prefix: string): string {
+  lineIdCounter += 1;
+  return prefix + Date.now().toString(36) + '_' + lineIdCounter.toString(36);
+}
+// Sithu class 1: CUST ids used a bare timestamp slice — same-second
+// double-taps collided. First candidate keeps the plain pattern;
+// on collision append -2, -3, ... from a fresh read.
+async function nextCustomerId(): Promise<string> {
+  const base = 'CUST-' + Date.now().toString().slice(-6);
+  const used = new Set((await db.customers.toArray()).map(c => c.customerId));
+  let id = base;
+  let suffix = 2;
+  while (used.has(id)) { id = base + '-' + suffix; suffix += 1; }
+  return id;
+}
+// DQ-4 Hold/Park: parked carts live in sessionStorage (per tab,
+// survives reload, never syncs) and restore lines, discounts, FOC,
+// customer, table and order type on resume.
+interface ParkedCart {
+  id: string;
+  savedAt: number;
+  label: string;
+  total: number;
+  cart: SaleItem[];
+  discountType: 'fixed' | 'percent';
+  discountValue: number;
+  redeemPoints: number;
+  isCreditMode: boolean;
+  orderType: 'dine-in' | 'takeaway' | 'delivery';
+  tableId?: number;
+  tableName?: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+}
+function loadParkedCarts(): ParkedCart[] {
+  try {
+    if (typeof sessionStorage === 'undefined') return [];
+    const raw = sessionStorage.getItem('st-pos:parked-carts');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed as ParkedCart[] : [];
+  } catch { return []; }
+}
 
 function sellFactor(p: Product): number {
   return p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1;
@@ -35,22 +90,22 @@ function maxServingsFor(p: Product, all: Product[] | undefined): number | undefi
   if (!hasRecipe(p)) return undefined;
   let min: number | undefined;
   for (const line of p.recipe ?? []) {
-    const ing = (all ?? []).find(x => x.id === line.ingredientId);
+    const ing = (all ?? []).find(x => String(x.id) === String(line.ingredientId));
     const servings = ing && line.qtyPerServing > 0 ? Math.floor(ing.stock / line.qtyPerServing) : 0;
     min = min === undefined ? servings : Math.min(min, servings);
   }
   return min ?? 0;
 }
 
-function scarcestIngredient(p: Product, all: Product[] | undefined): { ingredientId: string; name: string } | undefined {
+function scarcestIngredient(p: Product, all: Product[] | undefined): { ingredientId: string; name: string; stock: number } | undefined {
   if (!hasRecipe(p)) return undefined;
-  let worst: { ingredientId: string; name: string; servings: number } | undefined;
+  let worst: { ingredientId: string; name: string; servings: number; stock: number } | undefined;
   for (const line of p.recipe ?? []) {
-    const ing = (all ?? []).find(x => x.id === line.ingredientId);
+    const ing = (all ?? []).find(x => String(x.id) === String(line.ingredientId));
     const servings = ing && line.qtyPerServing > 0 ? Math.floor(ing.stock / line.qtyPerServing) : 0;
-    if (!worst || servings < worst.servings) worst = { ingredientId: line.ingredientId, name: ing?.name ?? line.ingredientId, servings };
+    if (!worst || servings < worst.servings) worst = { ingredientId: line.ingredientId, name: ing?.name ?? line.ingredientId, servings, stock: ing?.stock ?? 0 };
   }
-  return worst ? { ingredientId: worst.ingredientId, name: worst.name } : undefined;
+  return worst ? { ingredientId: worst.ingredientId, name: worst.name, stock: worst.stock } : undefined;
 }
 
 const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch, maxServings, unitsOn }: { product: Product; onAdd: (p: Product) => void; onAddBatch?: (p: Product) => void; maxServings?: number; unitsOn?: boolean }) {
@@ -80,10 +135,10 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
         <div className="font-mono font-black text-sm text-[#2C2420]">{product.price === 0 ? <span className="text-amber-500 text-[9px]">ဈေးမသတ်မှတ်ရသေး</span> : product.price.toLocaleString()}</div>
         <div className={`text-[8px] font-black px-1.5 py-0.5 rounded shrink-0 ${
           outOfStock ? 'bg-gray-100 text-gray-400' : !isRecipeDish && product.stock < 10 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'
-        }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : isRecipeDish ? '—' : (unitsOn ? formatLevels(product.stock, product.unitLevels, product.unit, false) : formatQty(product.stock)) + (unitsOn && product.sellUnit && product.sellUnit !== product.unit ? ' (' + formatQty(product.stock / sellFactor(product)) + ' ' + product.sellUnit + ')' : '')}</div>
+        }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : isRecipeDish ? (maxServings !== undefined ? 'ဟင်း ' + maxServings + ' ပွဲ ရနိုင်' : '—') : (unitsOn ? formatLevels(product.stock, product.unitLevels, product.unit) : formatQty(product.stock) + ' ' + product.unit) + (unitsOn && product.sellUnit && product.sellUnit !== product.unit ? ' (' + formatQty(product.stock / sellFactor(product)) + ' ' + product.sellUnit + ')' : '')}</div>
       </div>
       </button>
-      {unitsOn && hasBatch && !outOfStock && (
+      {unitsOn && hasBatch && !outOfStock && (product.modifierGroups ?? []).length === 0 && (
         <button
           onClick={() => onAddBatch?.(product)}
           className="w-full px-3 pb-2.5 text-[9px] font-black uppercase tracking-widest rounded-b-2xl transition-colors active:scale-95"
@@ -129,7 +184,7 @@ function KPayModal({ open, onClose, total, kpayPhone, kpayName, kpayQr, kpayQrFa
         <div className="bg-[#E8F5E9] rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-center gap-2 text-green-700">
             <Smartphone size={20} />
-            <span className="font-black text-lg">{kpayPhone || '09xxxxxxxxx'}</span>
+            <span className="font-black text-lg">{kpayPhone || 'KPay ဖုန်းနံပါတ် မသတ်မှတ်ရသေးပါ'}</span>
           </div>
           {kpayName && <p className="text-sm font-bold text-green-700">{kpayName}</p>}
           {kpayQr ? (
@@ -137,17 +192,23 @@ function KPayModal({ open, onClose, total, kpayPhone, kpayName, kpayQr, kpayQrFa
               <img src={kpayQr} alt="KPay QR" data-fallback={kpayQrFallback || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="absolute inset-0 h-full w-full object-contain" />
             </div>
           ) : (
-            <div className="w-48 h-48 mx-auto bg-white rounded-xl flex items-center justify-center border-2 border-dashed border-green-300">
-              <p className="text-xs text-green-400 font-bold text-center px-4">QR Code<br/>(Settings တွင် Upload လုပ်ပါ)</p>
-            </div>
+            kpayPhone ? (
+              <div className="w-48 h-48 mx-auto bg-white rounded-xl flex items-center justify-center border-2 border-dashed border-green-300">
+                <p className="text-xs text-green-400 font-bold text-center px-4">QR Code<br/>(Settings တွင် Upload လုပ်ပါ)</p>
+              </div>
+            ) : (
+              <div className="w-48 h-48 mx-auto bg-white rounded-xl flex items-center justify-center border-2 border-dashed border-green-300">
+                <p className="text-xs text-green-400 font-bold text-center px-4">KPay ဖုန်းနံပါတ် မသတ်မှတ်ရသေးပါ</p>
+              </div>
+            )
           )}
         </div>
         <div className="bg-[#2C2420] rounded-2xl p-4">
           <p className="text-[10px] text-[#FDFCF8]/50 uppercase tracking-widest font-black mb-1">လွှဲရမည့်ပမာဏ</p>
-          <p className="font-mono text-3xl font-black text-[#C5A880]">{total.toLocaleString()} MMK</p>
+          <p className="font-mono text-3xl font-black text-[#C5A880]">{total.toLocaleString()} Ks</p>
         </div>
         <button onClick={onClose} className="w-full py-3.5 bg-green-600 text-white rounded-xl font-black uppercase tracking-widest text-sm hover:bg-green-700 transition-colors">
-          လွှဲပြီး ငွေချေမည်
+          လွှဲပြီးပါပြီ — အတည်ပြုရန် ပြန်သွားမည်
         </button>
       </div>
     </Modal>
@@ -163,6 +224,7 @@ export default function PosPage() {
   const [svcPrice, setSvcPrice] = useState('');
   const [editingPrice, setEditingPrice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [posCat, setPosCat] = useState<string | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -172,6 +234,22 @@ export default function PosPage() {
   const autoPrintRef = useRef(false);
   const [isCreditMode, setIsCreditMode] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  // DQ-5: cash tendered in the checkout modal; the last completed
+  // payment (tendered/change) for the receipt print calls.
+  const [tendered, setTendered] = useState('');
+  const [lastPayment, setLastPayment] = useState<{ tendered: number; change: number; paid: number } | null>(null);
+  // DQ-5 partial credit: cash part, cash tendered for it, due date,
+  // and the save-as-customer default (checked, only when no
+  // customer is selected).
+  const [partialCash, setPartialCash] = useState('');
+  const [creditTendered, setCreditTendered] = useState('');
+  const [creditDueDate, setCreditDueDate] = useState('');
+  const [saveAsCustomer, setSaveAsCustomer] = useState(true);
+  const [autoPrinted, setAutoPrinted] = useState(false);
+  const [qtyNotice, setQtyNotice] = useState<{ key: string; text: string } | null>(null);
+  const [parkedCarts, setParkedCarts] = useState<ParkedCart[]>(() => loadParkedCarts());
+  const [conversionQuote, setConversionQuote] = useState<Quotation | null>(null);
+  const [lastSaleRef, setLastSaleRef] = useState<string | null>(null);
 
   // KPay settings
   const [kpayPhone, setKpayPhone] = useState('');
@@ -323,7 +401,18 @@ export default function PosPage() {
 
   const diningTables = useLiveQuery(() => db.diningTables.filter(t => t.active).toArray());
 
-  const lineProduct = (item: SaleItem) => (allProducts || []).find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
+  const lineProduct = (item: SaleItem) => (allProducts || []).find(p => String(p.id) === (item.isBatch ? String(item.productId).replace('_batch', '') : String(item.productId)));
+
+  // Category filter (F46): distinct trimmed categories from the
+  // catalog, same derivation as the Inventory chip row.
+  const posCategoryOptions = useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of allProducts || []) {
+      const v = p.category.trim();
+      if (v) seen.add(v);
+    }
+    return Array.from(seen).sort();
+  }, [allProducts]);
 
   const filteredProducts = useMemo(() => {
     const products = allProducts || [];
@@ -332,10 +421,11 @@ export default function PosPage() {
     // Products WITH modifierGroups but WITHOUT a recipe still sell
     // at base price (the picker is gated separately in addToCart).
     const visible = products.filter(p => (modules.service || !p.isService) && (modules.recipe || !hasRecipe(p)));
-    if (!debouncedSearch) return visible;
+    const catVisible = posCat ? visible.filter(p => p.category.trim() === posCat) : visible;
+    if (!debouncedSearch) return catVisible;
     const s = debouncedSearch.toLowerCase();
-    return visible.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s) || (p.sku ?? '').toLowerCase().includes(s));
-  }, [allProducts, debouncedSearch, modules]);
+    return catVisible.filter(p => p.name.toLowerCase().includes(s) || (p.barcode || '').includes(s) || (p.sku ?? '').toLowerCase().includes(s));
+  }, [allProducts, debouncedSearch, modules, posCat]);
 
   const filteredCustomers = useMemo(() => {
     const customers = allCustomers || [];
@@ -389,17 +479,18 @@ export default function PosPage() {
       if (svcEditKey) {
         setCart(prev => prev.map(i => lineKeyOf(i) === svcEditKey ? { ...i, name, price: amount, area, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0 } : i));
       } else if (svcProduct) {
-        const lineKey = 'area_' + Date.now();
+        const lineKey = nextLineId('area_');
         setCart(prev => [...prev, { productId: svcProduct.id!, lineKey, name, price: amount, basePrice: svcProduct.price, area, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }]);
       } else {
-        const id = 'svc_' + Date.now();
+        const id = nextLineId('svc_');
         setCart(prev => [...prev, { productId: id, lineKey: id, name, price: amount, area, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }]);
       }
       clearSvcForm(); setServiceModal(false);
       return;
     }
     const price = parseFloat(svcPrice) || 0;
-    const id = 'svc_' + Date.now();
+    if (price === 0 && !confirm('ဈေးနှုန်း မထည့်ရသေးပါ — အခမဲ့လား?')) return;
+    const id = nextLineId('svc_');
     setCart(prev => [...prev, { productId: id, lineKey: id, name, price, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }]);
     clearSvcForm(); setServiceModal(false);
   };
@@ -445,12 +536,12 @@ export default function PosPage() {
       openAreaEditorForProduct(product);
       return;
     }
-    if (!product.isService && !hasRecipe(product) && product.stock === 0) return;
+    if (!product.isService && !hasRecipe(product) && product.stock === 0) { alert('"' + product.name + '" လက်ကျန်မှာ 0 သာရှိပါသည်။'); return; }
     if (hasRecipe(product) && !asBatch) {
       const servings = maxServingsFor(product, allProducts);
       if (servings === 0) {
         const worst = scarcestIngredient(product, allProducts);
-        alert(`"${product.name} — ${worst?.name ?? 'ပါဝင်ပစ္စည်း'}" လက်ကျန် မလုံလောက်ပါ။`);
+        alert(`"${product.name} — ${worst?.name ?? 'ပါဝင်ပစ္စည်း'}" လက်ကျန်မှာ ${worst?.stock ?? 0} သာရှိပါသည်။`);
         return;
       }
     }
@@ -460,8 +551,26 @@ export default function PosPage() {
       : product.price;
     const batchKey = asBatch ? `${product.id!}_batch` : product.id!;
     const factor = modules.units ? sellFactor(product) : 1;
+    const batchKeyStr = String(batchKey);
+    // F48: blocked-add feedback, mirroring the in-updater guards
+    // below (which stay as the authoritative check). The closure
+    // cart can lag one rapid tap behind; the checkout pre-check
+    // remains the final guard against overselling.
+    const exLine = cart.find(i => lineKeyOf(i) === batchKeyStr);
+    if (exLine) {
+      const nextQty = exLine.quantity + 1;
+      if (hasRecipe(product) && !asBatch) {
+        const servings = maxServingsFor(product, allProducts);
+        if (servings !== undefined && nextQty > servings) { alert('"' + product.name + '" လက်ကျန်မှာ ' + servings + ' သာရှိပါသည်။'); return; }
+      }
+      const pcsNeeded = asBatch ? nextQty * (product.batchSize ?? 1) : roundQty(nextQty * factor);
+      if (!product.isService && !hasRecipe(product) && pcsNeeded > product.stock) { alert('"' + product.name + '" လက်ကျန်မှာ ' + product.stock + ' သာရှိပါသည်။'); return; }
+    } else if (!product.isService && !hasRecipe(product)) {
+      const pcsNeeded = asBatch ? (product.batchSize ?? 1) : roundQty(factor);
+      if (pcsNeeded > product.stock) { alert('"' + product.name + '" လက်ကျန်မှာ ' + product.stock + ' သာရှိပါသည်။'); return; }
+    }
     setCart(prev => {
-      const ex = prev.find(i => lineKeyOf(i) === batchKey);
+      const ex = prev.find(i => lineKeyOf(i) === batchKeyStr);
       if (ex) {
         const nextQty = ex.quantity + 1;
         if (hasRecipe(product) && !asBatch) {
@@ -470,14 +579,14 @@ export default function PosPage() {
         }
         const pcsNeeded = asBatch ? nextQty * batchSize : roundQty(nextQty * factor);
         if (!product.isService && !hasRecipe(product) && pcsNeeded > product.stock) return prev;
-        return prev.map(i => lineKeyOf(i) === batchKey ? { ...i, quantity: i.quantity + 1 } : i);
+        return prev.map(i => lineKeyOf(i) === batchKeyStr ? { ...i, quantity: i.quantity + 1 } : i);
       }
       const pcsNeeded = asBatch ? batchSize : roundQty(factor);
       if (!product.isService && !hasRecipe(product) && pcsNeeded > product.stock) return prev;
       if (hasRecipe(product) && !asBatch && (maxServingsFor(product, allProducts) ?? 1) < 1) return prev;
       return [...prev, {
-        productId: batchKey,
-        lineKey: batchKey,
+        productId: batchKeyStr,
+        lineKey: batchKeyStr,
         basePrice: usePrice,
         recipeSnapshot: product.recipe ? product.recipe.map(l => ({ ...l })) : undefined,
         name: asBatch ? `${product.name} (${product.batchUnit ?? 'Batch'})` : product.name,
@@ -490,7 +599,7 @@ export default function PosPage() {
         batchUnit: asBatch ? (product.batchUnit ?? 'Batch') : undefined,
       }];
     });
-  }, [allProducts, modules]);
+  }, [allProducts, modules, cart]);
 
   const addBatch = useCallback((p: Product) => addToCart(p, true), [addToCart]);
 
@@ -529,7 +638,7 @@ export default function PosPage() {
       }
     }
     const sortedIds = selected.map(s => s.optionId).sort();
-    const lineKey = sortedIds.length > 0 ? pickerProduct.id! + '__' + sortedIds.join(',') : pickerProduct.id!;
+    const lineKey = sortedIds.length > 0 ? String(pickerProduct.id!) + '__' + sortedIds.join(',') : String(pickerProduct.id!);
     const price = pickerProduct.price + delta;
     const snapshot = pickerProduct.recipe ? pickerProduct.recipe.map(l => ({ ...l })) : undefined;
     if (pickerEditKey) {
@@ -537,7 +646,7 @@ export default function PosPage() {
       setCart(prev => {
         const edited = prev.find(i => lineKeyOf(i) === editKey);
         if (!edited) return prev;
-        const newLine = { ...edited, lineKey, price, basePrice: pickerProduct.price, modifiers: selected, recipeSnapshot: snapshot, isGift: false, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0 };
+        const newLine = { ...edited, lineKey, price, basePrice: pickerProduct.price, modifiers: selected, recipeSnapshot: snapshot };
         if (lineKey === editKey) return prev.map(i => lineKeyOf(i) === editKey ? newLine : i);
         const collision = prev.find(i => lineKeyOf(i) === lineKey);
         if (collision) return prev.filter(i => lineKeyOf(i) !== editKey).map(i => lineKeyOf(i) === lineKey ? { ...i, quantity: roundQty(i.quantity + edited.quantity) } : i);
@@ -547,22 +656,40 @@ export default function PosPage() {
       setCart(prev => {
         const ex = prev.find(i => lineKeyOf(i) === lineKey);
         if (ex) return prev.map(i => lineKeyOf(i) === lineKey ? { ...i, quantity: roundQty(i.quantity + 1) } : i);
-        return [...prev, { productId: pickerProduct.id!, lineKey, name: pickerProduct.name, price, basePrice: pickerProduct.price, modifiers: selected, recipeSnapshot: snapshot, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }];
+        return [...prev, { productId: String(pickerProduct.id!), lineKey, name: pickerProduct.name, price, basePrice: pickerProduct.price, modifiers: selected, recipeSnapshot: snapshot, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }];
       });
     }
     setPickerProduct(null); setPickerSelections({}); setPickerEditKey(null);
   };
 
   const updateQuantity = useCallback((lineKey: string, delta: number) => {
+    // F48: blocked-step feedback (the in-updater clamp below stays
+    // as the authoritative check; the checkout pre-check is final).
+    setQtyNotice(null);
+    if (delta > 0) {
+      const preItem = cart.find(i => lineKeyOf(i) === lineKey);
+      if (preItem && !preItem.area && !String(preItem.productId ?? '').startsWith('svc_')) {
+        const preRealId = preItem.isBatch ? String(preItem.productId).replace('_batch', '') : String(preItem.productId);
+        const preProduct = allProducts?.find(p => String(p.id) === preRealId);
+        if (preProduct && !preProduct.isService) {
+          let preCap: number;
+          if (hasRecipe(preProduct)) preCap = maxServingsFor(preProduct, allProducts) ?? Infinity;
+          else if (preItem.isBatch) preCap = Math.floor(preProduct.stock / (preItem.batchSize ?? 1));
+          else if (modules.units && preProduct.allowDecimal) preCap = roundQty(preProduct.stock / sellFactor(preProduct));
+          else preCap = Math.floor(preProduct.stock / (modules.units ? sellFactor(preProduct) : 1));
+          if (roundQty(preItem.quantity + delta) > preCap) { alert('"' + preItem.name + '" လက်ကျန်မှာ ' + preCap + ' သာရှိပါသည်။'); return; }
+        }
+      }
+    }
     setCart(prev => prev.map(item => {
       if (lineKeyOf(item) !== lineKey) return item;
       if (item.area) {
         const next = roundQty(item.quantity + delta);
         return next <= 0 ? { ...item, quantity: 0 } : item;
       }
-      if (item.productId.startsWith('svc_')) return { ...item, quantity: roundQty(Math.max(0, item.quantity + delta)) };
-      const realId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-      const product = allProducts?.find(p => p.id === realId);
+      if (String(item.productId ?? '').startsWith('svc_')) return { ...item, quantity: roundQty(Math.max(0, item.quantity + delta)) };
+      const realId = item.isBatch ? String(item.productId).replace('_batch', '') : String(item.productId);
+      const product = allProducts?.find(p => String(p.id) === realId);
       if (product?.isService) return { ...item, quantity: roundQty(Math.max(0, item.quantity + delta)) };
       const stock = product?.stock ?? Infinity;
       let next = roundQty(item.quantity + delta);
@@ -574,18 +701,41 @@ export default function PosPage() {
       else cap = Math.floor(stock / (product && modules.units ? sellFactor(product) : 1));
       return { ...item, quantity: Math.min(cap, next) };
     }).filter(i => i.quantity > 0));
-  }, [allProducts, modules]);
+  }, [allProducts, modules, cart]);
 
   const updateQuantityTo = useCallback((lineKey: string, value: number) => {
     if (!Number.isFinite(value)) return;
+    // F62: a typed value the cap/floor adjusts shows a notice
+    // instead of failing silently (computed here, outside the
+    // updater, mirroring its clamp).
+    setQtyNotice(null);
+    const preItem = cart.find(i => lineKeyOf(i) === lineKey);
+    if (preItem && !preItem.area && !String(preItem.productId ?? '').startsWith('svc_')) {
+      const preRealId = preItem.isBatch ? String(preItem.productId).replace('_batch', '') : String(preItem.productId);
+      const preProduct = allProducts?.find(p => String(p.id) === preRealId);
+      if (preProduct && !preProduct.isService) {
+        let n = roundQty(value);
+        if (n > 0) {
+          if (preProduct && !(modules.units && preProduct.allowDecimal)) n = Math.floor(n);
+          let cap: number;
+          if (hasRecipe(preProduct)) cap = maxServingsFor(preProduct, allProducts) ?? Infinity;
+          else if (preItem.isBatch) cap = Math.floor(preProduct.stock / (preItem.batchSize ?? 1));
+          else if (modules.units && preProduct.allowDecimal) cap = roundQty(preProduct.stock / sellFactor(preProduct));
+          else cap = Math.floor(preProduct.stock / (modules.units ? sellFactor(preProduct) : 1));
+          if (modules.units && preProduct.allowDecimal && !preItem.isBatch && n < 0.001) n = 0.001;
+          const finalQty = Math.min(cap, n);
+          if (finalQty !== roundQty(value)) setQtyNotice({ key: lineKey, text: 'အရေအတွက်ကို ' + formatQty(finalQty) + ' သို့ ချိန်ညှိထားသည်' });
+        }
+      }
+    }
     setCart(prev => prev.map(item => {
       if (lineKeyOf(item) !== lineKey) return item;
       if (item.area) return value <= 0 ? { ...item, quantity: 0 } : item;
       let next = roundQty(value);
       if (next <= 0) return { ...item, quantity: 0 };
-      const realId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-      const product = allProducts?.find(p => p.id === realId);
-      if (item.productId.startsWith('svc_') || product?.isService) {
+      const realId = item.isBatch ? String(item.productId).replace('_batch', '') : String(item.productId);
+      const product = allProducts?.find(p => String(p.id) === realId);
+      if (String(item.productId ?? '').startsWith('svc_') || product?.isService) {
         if (product?.allowDecimal && next < 0.001) next = 0.001;
         return { ...item, quantity: next };
       }
@@ -599,14 +749,15 @@ export default function PosPage() {
       if (modules.units && product?.allowDecimal && !item.isBatch && next < 0.001) next = 0.001;
       return { ...item, quantity: Math.min(cap, next) };
     }).filter(i => i.quantity > 0));
-  }, [allProducts, modules]);
+  }, [allProducts, modules, cart]);
 
   const updateItemDiscount = useCallback((lineKey: string, type: 'fixed' | 'percent', value: number) => {
     if (!canDiscount) return;
     setCart(prev => prev.map(item => {
       if (lineKeyOf(item) !== lineKey) return item;
       if (item.isGift) return item;
-      return { ...item, discountType: type, discountValue: value, discountAmount: type === 'percent' ? (item.price * value) / 100 : value };
+      const v = type === 'percent' ? Math.min(100, Math.max(0, value)) : value;
+      return { ...item, discountType: type, discountValue: v, discountAmount: type === 'percent' ? (item.price * v) / 100 : v };
     }));
   }, [canDiscount]);
 
@@ -640,7 +791,8 @@ export default function PosPage() {
   const giftDiscount = cart.reduce((s, i) => s + (i.isGift ? i.discountAmount * i.quantity : 0), 0);
   const totalItemDiscount = canDiscount ? rawItemDiscount : giftDiscount;
   const subtotal = grossTotal - totalItemDiscount;
-  const rawTxnDiscount = discountType === 'percent' ? (subtotal * discountValue) / 100 : discountValue;
+  const clampedDiscountValue = discountType === 'percent' ? Math.min(100, Math.max(0, discountValue)) : discountValue;
+  const rawTxnDiscount = discountType === 'percent' ? (subtotal * clampedDiscountValue) / 100 : discountValue;
   const txnDiscount = canDiscount ? rawTxnDiscount : 0;
   // Loyalty gating (v2.7 design section 3.1): when the module is
   // OFF, redeem is forced to 0 and nothing is earned, so the totals
@@ -682,6 +834,7 @@ export default function PosPage() {
     const existing = await db.quotations.get(editQuotation.quotationId);
     if (!existing) { alert('ဈေးနှုန်းစာရင်း မတွေ့ပါ'); return; }
     if (existing.status === 'converted') { alert('အသုံးပြုပြီးသော ဈေးနှုန်းစာရင်းကို ပြင်ဆင်၍မရပါ'); return; }
+    if (quoteValidUntil && quoteValidUntil < format(new Date(), 'yyyy-MM-dd')) { alert('သက်တမ်းကုန်ဆုံးရက်သည် ယနေ့ထက် နောက်ကျရမည်'); return; }
     const calc = getQuoteTotals();
     await db.quotations.update(editQuotation.quotationId, {
       items: cart,
@@ -709,8 +862,16 @@ export default function PosPage() {
   const handleQuoteSave = async () => {
     if (editQuotation) { await saveQuotationChanges(); return; }
     if (cart.length === 0) return;
+    if (quoteValidUntil && quoteValidUntil < format(new Date(), 'yyyy-MM-dd')) { alert('သက်တမ်းကုန်ဆုံးရက်သည် ယနေ့ထက် နောက်ကျရမည်'); return; }
     const calc = getQuoteTotals();
-    const quoteNo = 'QT-' + format(new Date(), 'yyyyMMddHHmmss');
+    // Sithu class 1: same-second quotes collided on the bare
+    // timestamp. First candidate keeps the plain pattern; on
+    // collision append -2, -3, ... from a fresh read.
+    const quoteBase = 'QT-' + format(new Date(), 'yyyyMMddHHmmss');
+    let quoteNo = quoteBase;
+    const usedQuoteNos = new Set((await db.quotations.toArray()).map(q => q.quoteNo));
+    let quoteSuffix = 2;
+    while (usedQuoteNos.has(quoteNo)) { quoteNo = quoteBase + '-' + quoteSuffix; quoteSuffix += 1; }
     const now = Date.now();
     await db.quotations.add({
       quoteNo,
@@ -757,9 +918,10 @@ export default function PosPage() {
     const needs = expandDeductions(cart, (id: string) => productById[id]);
     for (const need of needs) {
       const p = productById[need.productId];
-      if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန် မလုံလောက်ပါ။`); return; }
+      if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန်မှာ ${p?.stock ?? 0} သာရှိပါသည်။`); return; }
     }
     setIsProcessing(true);
+    let saleId: number | undefined;
     try {
       // Check + sale + deductions + customer + conversion share ONE
       // transaction (R5): a failed in-transaction check rolls the
@@ -767,11 +929,15 @@ export default function PosPage() {
       await db.transaction('rw', db.products, db.sales, db.customers, db.quotations, async () => {
         for (const need of needs) {
           const p = await db.products.get(need.productId);
-          if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန် မလုံလောက်ပါ။`); throw new Error('STOCK_CHECK_FAILED'); }
+          if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန်မှာ ${p?.stock ?? 0} သာရှိပါသည်။`); throw new Error('STOCK_CHECK_FAILED'); }
         }
-        const saleId = await db.sales.add({
+        const tenderedNum = paymentMethod === 'cash' ? (parseFloat(tendered) || 0) : 0;
+        const changeNum = paymentMethod === 'cash' ? Math.max(0, tenderedNum - total) : 0;
+        saleId = await db.sales.add({
           items: cart, total, subtotal, taxAmount,
           discountAmount: txnDiscount, discountType, discountValue,
+          tenderedAmount: paymentMethod === 'cash' && tenderedNum > 0 ? tenderedNum : undefined,
+          changeAmount: paymentMethod === 'cash' && tenderedNum > 0 ? changeNum : undefined,
           tableId: modules.tables ? selectedTable?.id : undefined,
           tableName: modules.tables ? selectedTable?.name : undefined,
           orderType: modules.tables ? orderType : undefined,
@@ -809,6 +975,9 @@ export default function PosPage() {
         }
       });
       setPendingConversion(null);
+      const tenderedNum = paymentMethod === 'cash' ? (parseFloat(tendered) || 0) : 0;
+      setLastPayment(paymentMethod === 'cash' && tenderedNum > 0 ? { tendered: tenderedNum, change: Math.max(0, tenderedNum - total), paid: total } : null);
+      setLastSaleRef(saleId !== undefined ? String(saleId).slice(-8) : null);
       setCheckoutDone(true);
     } catch (e) {
       if (e instanceof Error && e.message === 'STOCK_CHECK_FAILED') {
@@ -817,7 +986,7 @@ export default function PosPage() {
         alert('ဤဈေးနှုန်းစာရင်းကို အသုံးပြုပြီးဖြစ်သည် — အသစ်ထုတ်ပေးပါ။');
         setPendingConversion(null);
       } else {
-        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ဘောင်ချာ မမှတ်မိသေးပါ၊ ထပ်ကြိုးစားပါ');
       }
     } finally {
       setIsProcessing(false);
@@ -839,37 +1008,70 @@ export default function PosPage() {
         return;
       }
     }
+    // DQ-5 partial payment: cash paid now (0 when none). The
+    // remainder becomes the credit; the cash part is written as a
+    // cashIn movement + a CreditPayment audit row below.
+    const partialNum = Math.min(total, Math.max(0, parseFloat(partialCash) || 0));
+    const creditTenderedNum = partialNum > 0 ? (parseFloat(creditTendered) || 0) : 0;
+    const creditChangeNum = partialNum > 0 ? Math.max(0, creditTenderedNum - partialNum) : 0;
+    // The active session id is read OUTSIDE any write transaction
+    // (getActiveCashSessionId reads the sessions table).
+    const cashSessionId = partialNum > 0 ? await getActiveCashSessionId() : undefined;
     // Snapshot pre-check (R5): from live-query stocks, no writes.
     const productById: Record<string, Product | undefined> = {};
     for (const p of allProducts || []) productById[p.id!] = p;
     const needs = expandDeductions(cart, (id: string) => productById[id]);
     for (const need of needs) {
       const p = productById[need.productId];
-      if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန် မလုံလောက်ပါ။`); return; }
+      if (!p || p.stock < need.amount) { alert('"' + need.label + '" လက်ကျန်မှာ ' + (p?.stock ?? 0) + ' သာရှိပါသည်။'); return; }
     }
     setIsProcessing(true);
     try {
       // Check + credit + deductions + conversion share ONE
       // transaction (R5): a failed in-transaction check rolls the
-      // whole credit back, so no compensation write is needed. No
-      // customer write exists in the v2.0 credit flow; none is added.
-      await db.transaction('rw', db.products, db.credits, db.quotations, async () => {
+      // whole credit back, so no compensation write is needed.
+      await db.transaction('rw', db.products, db.credits, db.quotations, db.customers, db.cashMovements, db.creditPayments, async () => {
         for (const need of needs) {
           const p = await db.products.get(need.productId);
-          if (!p || p.stock < need.amount) { alert(`"${need.label}" လက်ကျန် မလုံလောက်ပါ။`); throw new Error('STOCK_CHECK_FAILED'); }
+          if (!p || p.stock < need.amount) { alert('"' + need.label + '" လက်ကျန်မှာ ' + (p?.stock ?? 0) + ' သာရှိပါသည်။'); throw new Error('STOCK_CHECK_FAILED'); }
+        }
+        // F58(b): save-as-customer, checked by default when no
+        // customer is selected. The id uses the guarded helper.
+        let linkedCustomerId = currentCustomer?.id;
+        if (!currentCustomer && saveAsCustomer) {
+          const custId = await db.customers.add({
+            name, phone, customerId: await nextCustomerId(),
+            points: 0, totalSpent: 0, createdAt: Date.now(),
+          });
+          linkedCustomerId = custId;
         }
         // total already includes taxAmount (shared total computation)
         const creditId = await db.credits.add({
-          customerId: currentCustomer?.id,
+          customerId: linkedCustomerId,
           customerName: name,
           customerPhone: phone,
-          items: cart, total, paidAmount: 0,
+          items: cart, total, paidAmount: partialNum,
           creditType: 'sale',
-          status: 'open',
+          status: partialNum >= total ? 'paid' : partialNum > 0 ? 'partial' : 'open',
+          dueDate: creditDueDate ? new Date(creditDueDate + 'T23:59:59').getTime() : undefined,
+          tenderedAmount: partialNum > 0 && creditTenderedNum > 0 ? creditTenderedNum : undefined,
+          changeAmount: partialNum > 0 && creditTenderedNum > partialNum ? creditChangeNum : undefined,
           createdAt: Date.now(),
           createdBy: session?.username ?? 'unknown',
           synced: 0,
         });
+        if (partialNum > 0) {
+          await db.creditPayments.add({
+            creditId: String(creditId), amount: partialNum, method: 'cash',
+            note: 'တစ်စိတ်တစ်ပိုင်း ပေးသွင်း (POS)',
+            createdAt: Date.now(), createdBy: session?.username ?? 'unknown',
+          });
+          await db.cashMovements.add({
+            sessionId: cashSessionId, type: 'cashIn', amount: partialNum, method: 'cash',
+            creditId: String(creditId), reason: 'အကြွေး တစ်စိတ်တစ်ပိုင်း ပေးသွင်း — ' + name,
+            createdBy: session?.username ?? 'unknown', createdAt: Date.now(),
+          });
+        }
         for (const need of needs) {
           const p = await db.products.get(need.productId);
           if (p) await db.products.update(need.productId, { stock: Math.max(0, roundQty(p.stock - need.amount)) });
@@ -881,6 +1083,7 @@ export default function PosPage() {
         }
       });
       setPendingConversion(null);
+      setLastPayment(partialNum > 0 ? { tendered: creditTenderedNum > 0 ? creditTenderedNum : partialNum, change: Math.max(0, creditTenderedNum - partialNum), paid: partialNum } : null);
       setCheckoutDone(true);
     } catch (e) {
       if (e instanceof Error && e.message === 'STOCK_CHECK_FAILED') {
@@ -889,19 +1092,64 @@ export default function PosPage() {
         alert('ဤဈေးနှုန်းစာရင်းကို အသုံးပြုပြီးဖြစ်သည် — အသစ်ထုတ်ပေးပါ။');
         setPendingConversion(null);
       } else {
-        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ဘောင်ချာ မမှတ်မိသေးပါ၊ ထပ်ကြိုးစားပါ');
       }
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const resetCart = () => {
+  const resetCart = (keepTable = false) => {
     autoPrintRef.current = false;
     setCart([]); setSelectedCustomer(null); setDiscountValue(0); setRedeemPoints(0);
     setIsCheckoutOpen(false); setCheckoutDone(false); setIsCartOpen(false);
     setIsCreditMode(false); setNewCustomerName(''); setNewCustomerPhone('');
-    setSelectedTable(null); setOrderType('takeaway'); setEditQuotation(null); setPendingConversion(null);
+    setTendered(''); setPartialCash(''); setCreditTendered(''); setCreditDueDate('');
+    setLastPayment(null); setLastSaleRef(null); setAutoPrinted(false); setQtyNotice(null);
+    if (!(keepTable && modules.tables)) { setSelectedTable(null); setOrderType('takeaway'); }
+    setEditQuotation(null); setPendingConversion(null);
+  };
+
+  // DQ-4 Hold/Park: park the ordinary cart (hidden while a
+  // quotation conversion or edit is active), resume it whole, or
+  // discard it with a confirm. Parked carts never touch the
+  // conversion/edit state.
+  const parkCart = () => {
+    if (cart.length === 0 || pendingConversion || editQuotation) return;
+    const label = selectedTable?.name || currentCustomer?.name || 'အော်ဒါ ' + format(new Date(), 'HH:mm');
+    const parked: ParkedCart = {
+      id: nextLineId('park_'),
+      savedAt: Date.now(),
+      label,
+      total,
+      cart,
+      discountType, discountValue, redeemPoints,
+      isCreditMode, orderType,
+      tableId: selectedTable?.id, tableName: selectedTable?.name,
+      customerId: currentCustomer?.id, customerName: currentCustomer?.name, customerPhone: currentCustomer?.phone,
+    };
+    setParkedCarts(prev => [...prev, parked]);
+    resetCart();
+  };
+  const resumeParked = (id: string) => {
+    const pc = parkedCarts.find(p => p.id === id);
+    if (!pc) return;
+    setCart(pc.cart);
+    setDiscountType(pc.discountType);
+    setDiscountValue(pc.discountValue);
+    setRedeemPoints(pc.redeemPoints);
+    setIsCreditMode(pc.isCreditMode);
+    setOrderType(pc.orderType);
+    setSelectedTable(pc.tableId != null ? { id: pc.tableId, name: pc.tableName ?? '' } : null);
+    const cust = pc.customerId ? (allCustomers || []).find(c => String(c.id) === String(pc.customerId)) : undefined;
+    setSelectedCustomer(cust ?? null);
+    setParkedCarts(prev => prev.filter(p => p.id !== id));
+  };
+  const discardParked = (id: string) => {
+    const pc = parkedCarts.find(p => p.id === id);
+    if (!pc) return;
+    if (!confirm('"' + pc.label + '" ခဏသိမ်းထားသော အော်ဒါကို ဖျက်မည်လား?')) return;
+    setParkedCarts(prev => prev.filter(p => p.id !== id));
   };
 
   // Auto-print (v2.6): runs ONLY after the sale/credit transaction
@@ -913,13 +1161,25 @@ export default function PosPage() {
   // Recipe module is ON and the sale has kitchen-eligible lines
   // (the same filter as the manual kitchen button, which is unchanged).
   useEffect(() => {
+    try { sessionStorage.setItem('st-pos:parked-carts', JSON.stringify(parkedCarts)); } catch { /* private mode */ }
+  }, [parkedCarts]);
+
+  useEffect(() => {
+    if (!pendingConversion) { setConversionQuote(null); return; }
+    let live = true;
+    void db.quotations.get(pendingConversion.quotationId).then(q => { if (live) setConversionQuote(q ?? null); });
+    return () => { live = false; };
+  }, [pendingConversion]);
+
+  useEffect(() => {
     if (!checkoutDone || autoPrintRef.current) return;
     autoPrintRef.current = true;
     void (async () => {
       try {
         const s = await getSettings();
         if (!s.autoPrintReceipt || cart.length === 0) return;
-        await printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
+        await printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? Math.max(0, total - (lastPayment?.paid ?? 0)) : undefined, tenderedAmount: lastPayment?.tendered, changeAmount: lastPayment?.change, saleRef: lastSaleRef ?? undefined });
+        setAutoPrinted(true);
       } catch { /* already reported by the print helper */ }
       try {
         const s = await getSettings();
@@ -941,7 +1201,10 @@ export default function PosPage() {
         </h2>
         <div className="flex items-center gap-2">
           {cart.length > 0 && (
-            <button onClick={() => setCart([])} className="text-[9px] font-black uppercase tracking-widest opacity-30 hover:opacity-100">ဖျက်</button>
+            <button onClick={() => { if (confirm('အော်ဒါတစ်ခုလုံး ဖျက်မည်လား?')) setCart([]); }} className="text-[9px] font-black uppercase tracking-widest opacity-30 hover:opacity-100">ဖျက်</button>
+          )}
+          {cart.length > 0 && !pendingConversion && !editQuotation && (
+            <button onClick={parkCart} className="text-[9px] font-black uppercase tracking-widest opacity-60 hover:opacity-100">ခဏသိမ်းမည်</button>
           )}
           <button onClick={() => {
             if (editQuotation) { setShowQuoteModal(true); return; }
@@ -952,14 +1215,35 @@ export default function PosPage() {
             const pad = (n: number) => String(n).padStart(2, '0');
             setQuoteValidUntil(d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()));
             setShowQuoteModal(true);
-          }} className="p-1.5 rounded-lg hover:bg-[#2C2420]/5" style={{ color: 'var(--gold)' }} title="ဈေးနှုန်းစာရင်း ထုတ်မည်">
-            <FileText size={16} className="opacity-70" />
+          }} className="p-1.5 rounded-lg hover:bg-[#2C2420]/5 flex items-center gap-1" style={{ color: 'var(--gold)' }} title="ဈေးနှုန်းစာရင်း ထုတ်မည်">
+            <FileText size={16} className="opacity-70" /><span className="text-[9px] font-black">ဈေးနှုန်း</span>
           </button>
           <button onClick={() => setIsCartOpen(false)} className="lg:hidden p-1.5 hover:bg-[#2C2420]/5 rounded-lg">
             <X size={16} className="opacity-40" />
           </button>
         </div>
       </div>
+
+      {pendingConversion && conversionQuote && (
+        <div className="px-4 pt-3">
+          <span className="inline-block text-[10px] font-black px-2 py-1 rounded-full" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>{conversionQuote.quoteNo} မှ ပြောင်းထားသည် — စုစုပေါင်း {conversionQuote.total.toLocaleString()} Ks</span>
+        </div>
+      )}
+      {parkedCarts.length > 0 && (
+        <div className="px-4 pt-3 space-y-2">
+          <div className="text-[9px] font-black uppercase tracking-widest opacity-40">ခဏသိမ်းထားသော အော်ဒါများ</div>
+          {parkedCarts.map(pc => (
+            <div key={pc.id} className="flex items-center gap-2 rounded-xl border border-[#2C2420]/10 p-2">
+              <div className="flex-1 min-w-0">
+                <div className="text-xs font-bold truncate">{pc.label}</div>
+                <div className="text-[9px] opacity-50 font-mono">{pc.total.toLocaleString()} Ks · {format(new Date(pc.savedAt), 'HH:mm')}</div>
+              </div>
+              <button onClick={() => resumeParked(pc.id)} className="px-2 py-1.5 rounded-lg text-[9px] font-black shrink-0" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>ပြန်ယူမည်</button>
+              <button onClick={() => discardParked(pc.id)} className="px-2 py-1.5 rounded-lg text-[9px] font-black shrink-0 border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ဖျက်မည်</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {cart.length === 0 ? (
@@ -979,28 +1263,31 @@ export default function PosPage() {
                   <div className="text-[9px] font-bold" style={{ color: 'var(--ink2)' }}>{item.modifiers.map(m => m.optionName).join(' · ')}</div>
                 )}
                 {item.area && (
-                  <div className="text-[9px] font-bold" style={{ color: 'var(--ink2)' }}>{item.area.widthFt} ft × {item.area.lengthFt} ft = {item.area.sqFt} sq ft @ {item.area.ratePerSqFt.toLocaleString()}/sq ft</div>
+                  <div className="text-[9px] font-bold" style={{ color: 'var(--ink2)' }}>ဧရိယာ {item.area.sqFt} စတုရန်းပေ ({item.area.widthFt} × {item.area.lengthFt} ပေ @ {item.area.ratePerSqFt.toLocaleString()} Ks/စတုရန်းပေ)</div>
+                )}
+                {item.isBatch && lineProduct(item) && (
+                  <div className="text-[9px] font-bold" style={{ color: 'var(--ink2)' }}>{item.batchSize ?? 1} {lineProduct(item)?.unit} × {(item.price / (item.batchSize ?? 1)).toLocaleString()} Ks</div>
                 )}
                 {modules.recipe && !item.isBatch && (item.modifiers?.length || (lineProduct(item)?.modifierGroups ?? []).length > 0) && (
-                  <button type="button" onClick={() => openPickerForLine(item.lineKey ?? item.productId)} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>ရွေးချယ်မှု ပြင်မည်</button>
+                  <button type="button" onClick={() => openPickerForLine(lineKeyOf(item))} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>ရွေးချယ်မှု ပြင်မည်</button>
                 )}
                 {modules.service && item.area && (
-                  <button type="button" onClick={() => openAreaEdit(item.lineKey ?? item.productId)} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>Area ပြင်မည်</button>
+                  <button type="button" onClick={() => openAreaEdit(lineKeyOf(item))} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>Area ပြင်မည်</button>
                 )}
                 {item.area ? (
-                <span className="text-[10px] font-mono font-black" style={{ color: 'var(--ink2)' }}>{item.price.toLocaleString()} MMK</span>
-              ) : editingPrice === (item.lineKey ?? item.productId) ? (
+                <span className="text-[10px] font-mono font-black" style={{ color: 'var(--ink2)' }}>{item.price.toLocaleString()} Ks</span>
+              ) : editingPrice === lineKeyOf(item) ? (
                 <input type="number" autoFocus defaultValue={item.price}
                   className="w-24 text-[10px] font-mono font-black rounded-lg px-2 py-0.5 focus:outline-none"
                   style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--gold)' }}
-                  onBlur={e => { updateCartPrice(item.lineKey ?? item.productId, parseFloat(e.target.value)); setEditingPrice(null); }}
-                  onKeyDown={e => { if (e.key === 'Enter') { updateCartPrice(item.lineKey ?? item.productId, parseFloat((e.target as HTMLInputElement).value)); setEditingPrice(null); } }} />
+                  onBlur={e => { updateCartPrice(lineKeyOf(item), parseFloat(e.target.value)); setEditingPrice(null); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { updateCartPrice(lineKeyOf(item), parseFloat((e.target as HTMLInputElement).value)); setEditingPrice(null); } }} />
               ) : (
-                <button type="button" onClick={() => setEditingPrice(item.lineKey ?? item.productId)}
+                <button type="button" onClick={() => setEditingPrice(lineKeyOf(item))}
                   className="flex items-center gap-1 text-[10px] font-mono font-black hover:underline transition-opacity group/price text-left"
                   style={{ color: 'var(--ink2)' }}>
-                  {item.price.toLocaleString()} MMK
-                  <span className="opacity-0 group-hover/price:opacity-50 text-[8px]">✎</span>
+                  {item.price.toLocaleString()} Ks
+                  <span className="opacity-50 text-[8px]">✎</span>
                 </button>
               )}
               </div>
@@ -1010,7 +1297,7 @@ export default function PosPage() {
             </div>
             {/* Below-cost warning */}
             {(() => {
-              const prod = (allProducts || []).find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
+              const prod = lineProduct(item);
               if (prod && !item.area && item.price > 0 && item.price < prod.cost) {
                 return (
                   <div className="flex items-center gap-1 text-[8px] font-bold text-red-500 px-1">
@@ -1018,44 +1305,50 @@ export default function PosPage() {
                   </div>
                 );
               }
-              if (item.price === 0 && !item.productId.startsWith('svc_')) {
+              if (item.price === 0 && !String(item.productId ?? '').startsWith('svc_')) {
                 return <div className="text-[8px] font-bold text-amber-500 px-1">⚠ ဈေးနှုန်း မသတ်မှတ်ရသေး</div>;
               }
               return null;
             })()}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 bg-[#2C2420]/5 rounded-lg p-1">
-                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, -(modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Minus size={10} /></button>
+                {!item.area && (<button onClick={() => updateQuantity(lineKeyOf(item), -(modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md"><Minus size={10} /></button>)}
                 {modules.units && lineProduct(item)?.allowDecimal && !item.isBatch && !item.area ? (
                   <input key={(item.lineKey ?? item.productId) + ':' + item.quantity} type="number" step="0.001" inputMode="decimal" defaultValue={formatQty(item.quantity)}
                     className="w-14 text-center font-mono text-xs font-black bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                    onBlur={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateQuantityTo(item.lineKey ?? item.productId, v); }}
-                    onKeyDown={e => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (Number.isFinite(v)) updateQuantityTo(item.lineKey ?? item.productId, v); (e.target as HTMLInputElement).blur(); } }} />
+                    onBlur={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateQuantityTo(lineKeyOf(item), v); }}
+                    onKeyDown={e => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (Number.isFinite(v)) updateQuantityTo(lineKeyOf(item), v); (e.target as HTMLInputElement).blur(); } }} />
                 ) : (
                   <span className="w-6 text-center font-mono text-xs font-black">{(() => { const prod = lineProduct(item); return formatQty(item.quantity) + (!item.isBatch && modules.units && prod?.sellUnit ? ' ' + prod.sellUnit : ''); })()}</span>
                 )}
-                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, (modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Plus size={10} /></button>
+                {!item.area && (<button onClick={() => updateQuantity(lineKeyOf(item), (modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md"><Plus size={10} /></button>)}
               </div>
               <div className="flex items-center gap-1 bg-[#2C2420]/5 rounded-lg p-1 flex-1">
                 <Tag size={9} className="opacity-30 shrink-0" />
                 <input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!canDiscount || item.isGift}
                   className="w-16 bg-transparent text-sm font-black focus:outline-none text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                   value={item.discountValue || ''} placeholder="0"
-                  onChange={e => { const v = e.target.value.replace(/[^0-9.]/g,''); updateItemDiscount(item.lineKey ?? item.productId, item.discountType, parseFloat(v) || 0); }}
+                  onChange={e => { const v = e.target.value.replace(/[^0-9.]/g,''); updateItemDiscount(lineKeyOf(item), item.discountType, parseFloat(v) || 0); }}
                 />
-                <button disabled={!canDiscount} onClick={() => updateItemDiscount(item.lineKey ?? item.productId, item.discountType === 'percent' ? 'fixed' : 'percent', item.discountValue)}
+                <button disabled={!canDiscount} onClick={() => updateItemDiscount(lineKeyOf(item), item.discountType === 'percent' ? 'fixed' : 'percent', 0)}
                   className="text-[8px] font-black bg-white px-1 py-0.5 rounded disabled:opacity-40">
                   {item.discountType === 'percent' ? '%' : 'Ks'}
                 </button>
               </div>
-              <button onClick={() => toggleItemGift(item.lineKey ?? item.productId)} title="လက်ဆောင် (FOC)" disabled={!canDiscount}
-                className={`p-1.5 rounded-lg disabled:opacity-40 ${item.isGift ? 'bg-[#C5A880] text-[#2C2420]' : 'text-[#8B6B4F] hover:bg-[#C5A880]/20'}`}>
-                <Gift size={11} />
+              <button onClick={() => toggleItemGift(lineKeyOf(item))} title="လက်ဆောင် (FOC)" disabled={!canDiscount}
+                className={`p-1.5 rounded-lg disabled:opacity-40 flex items-center gap-1 ${item.isGift ? 'bg-[#C5A880] text-[#2C2420]' : 'text-[#8B6B4F] hover:bg-[#C5A880]/20'}`}>
+                <Gift size={11} /><span className="text-[8px] font-black">FOC</span>
               </button>
-              <button onClick={() => updateQuantity(item.lineKey ?? item.productId, -item.quantity)} className="p-1.5 text-red-400 hover:bg-red-50 rounded-lg">
+              <button onClick={() => { if ((item.modifiers?.length || item.area) && !confirm('"' + item.name + '" လိုင်းကို ဖျက်မည်လား?')) return; updateQuantity(lineKeyOf(item), -item.quantity); }} className="p-1.5 text-red-400 hover:bg-red-50 rounded-lg">
                 <Trash2 size={11} />
               </button>
             </div>
+            {modules.units && lineProduct(item)?.allowDecimal && !item.isBatch && !item.area && (
+              <div className="text-[9px] font-bold opacity-50 px-1">0.5 {lineProduct(item)?.sellUnit ?? lineProduct(item)?.unit ?? ''} စီ တိုး/လျှော့မည်</div>
+            )}
+            {qtyNotice && qtyNotice.key === lineKeyOf(item) && (
+              <div className="text-[9px] font-bold text-amber-600 px-1">{qtyNotice.text}</div>
+            )}
           </div>
         ))}
       </div>
@@ -1075,20 +1368,23 @@ export default function PosPage() {
             {!isCreditMode && (
               <>
                 <div className="flex items-center justify-between pt-1 border-t border-white/10">
-                  <span className="opacity-60 flex items-center gap-1"><Percent size={10}/> ဘောက်ချာ</span>
+                  <span className="opacity-60 flex items-center gap-1"><Percent size={10}/> စုစုပေါင်း လျှော့စျေး</span>
                   <div className="flex gap-1">
                     <input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!canDiscount} className="w-24 bg-white/10 rounded-lg px-3 py-2 text-sm font-mono font-black text-right focus:outline-none focus:bg-white/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       value={discountValue || ''} placeholder="0"
                       onChange={e => { const v = e.target.value.replace(/[^0-9.]/g,''); setDiscountValue(parseFloat(v) || 0); }} />
-                    <button disabled={!canDiscount} onClick={() => setDiscountType(dt => dt === 'percent' ? 'fixed' : 'percent')}
+                    <button disabled={!canDiscount} onClick={() => { setDiscountType(dt => dt === 'percent' ? 'fixed' : 'percent'); setDiscountValue(0); }}
                       className="bg-white/10 hover:bg-white/20 px-1.5 rounded text-[9px] font-black disabled:opacity-40">
                       {discountType === 'percent' ? '%' : 'Ks'}
                     </button>
                   </div>
                 </div>
+                {discountType === 'percent' && (
+                  <div className="text-[9px] opacity-50 text-right">လျှော့ (100% အထိ)</div>
+                )}
                 {txnDiscount > 0 && (
                   <div className="flex justify-between text-emerald-400">
-                    <span>ဘောက်ချာ လျှော့</span><span className="font-mono">-{txnDiscount.toLocaleString()}</span>
+                    <span>စုစုပေါင်း လျှော့</span><span className="font-mono">-{txnDiscount.toLocaleString()}</span>
                   </div>
                 )}
                 {loyaltyOn && currentCustomer && currentCustomer.points > 0 && (
@@ -1099,6 +1395,9 @@ export default function PosPage() {
                       value={redeemPoints || ''} placeholder="0"
                       onChange={e => setRedeemPoints(Math.min(maxRedeem, Math.max(0, parseInt(e.target.value) || 0)))} />
                   </div>
+                )}
+                {loyaltyOn && currentCustomer && (
+                  <div className="text-[9px] font-bold opacity-50">၁ မှတ် = {loyaltySettings.pointsRedeemValue} ကျပ် · {loyaltySettings.pointsPerAmount} ကျပ်လျှင် ၁ မှတ်</div>
                 )}
                 {loyaltyOn && pointsDiscount > 0 && (
                   <div className="flex justify-between text-[#C5A880]">
@@ -1185,7 +1484,7 @@ export default function PosPage() {
           {modules.tables && (<button type="button" onClick={() => setShowTableModal(true)}
             className="flex items-center gap-1.5 px-3 py-3 rounded-xl text-[10px] font-black shrink-0 border"
             style={selectedTable ? { background: 'var(--gold-dim)', color: 'var(--gold)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
-            {selectedTable ? selectedTable.name : 'စားပွဲ မရွေးထား'}
+            {selectedTable ? selectedTable.name : 'စားပွဲ'}
             <ChevronDown size={10} />
           </button>
           )}
@@ -1205,6 +1504,18 @@ export default function PosPage() {
           </button>
         </div>
 
+        {/* Category filter chips (F46) */}
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          <button type="button" onClick={() => setPosCat(null)}
+            className="px-3 py-1.5 rounded-full text-[10px] font-black border"
+            style={posCat === null ? { background: 'var(--ink)', color: 'var(--gold-pale)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>အားလုံး</button>
+          {posCategoryOptions.map(c => (
+            <button key={c} type="button" onClick={() => setPosCat(posCat === c ? null : c)}
+              className="px-3 py-1.5 rounded-full text-[10px] font-black border"
+              style={posCat === c ? { background: 'var(--ink)', color: 'var(--gold-pale)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>{c}</button>
+          ))}
+        </div>
+
         {/* Product grid */}
         <div className="flex-1 overflow-y-auto">
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
@@ -1212,7 +1523,15 @@ export default function PosPage() {
               <ProductCard key={p.id} product={p} maxServings={maxServingsFor(p, allProducts)} unitsOn={modules.units} onAdd={addToCart} onAddBatch={addBatch} />
             ))}
             {filteredProducts.length === 0 && (
-              <div className="col-span-4 py-20 text-center opacity-20 italic font-display text-xl">ပစ္စည်းမတွေ့ပါ</div>
+              <div className="col-span-4 py-20 text-center opacity-60 italic font-display text-xl space-y-2">
+                {debouncedSearch ? (
+                  <div>"{debouncedSearch}" နှင့်ကိုက်ညီသော ပစ္စည်း မတွေ့ပါ</div>
+                ) : (allProducts || []).length === 0 ? (
+                  <div>ပစ္စည်း မရှိသေးပါ — <Link href="/inventory" className="underline not-italic font-bold">Inventory တွင် အသစ်ထည့်ပါ →</Link></div>
+                ) : (
+                  <div>ပစ္စည်းမတွေ့ပါ</div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -1293,7 +1612,7 @@ export default function PosPage() {
             e.preventDefault();
             const id = await db.customers.add({
               name: newCustomerName, phone: newCustomerPhone,
-              customerId: `CUST-${Date.now().toString().slice(-6)}`,
+              customerId: await nextCustomerId(),
               points: 0, totalSpent: 0, createdAt: Date.now(),
             });
             const c = await db.customers.get(id);
@@ -1325,7 +1644,14 @@ export default function PosPage() {
       <Modal open={isCheckoutOpen} onClose={() => !checkoutDone && setIsCheckoutOpen(false)}>
         <div className="p-5">
           {!checkoutDone ? (
-            isCreditMode ? (
+            <>
+            <div className="sm:hidden mb-4 rounded-xl border border-[#2C2420]/10 p-3 space-y-1">
+              {cart.map(item => (
+                <div key={lineKeyOf(item)} className="flex justify-between text-xs"><span className="truncate">{item.name} × {formatQty(item.quantity)}</span><span className="font-mono shrink-0">{(item.price * item.quantity - (item.discountAmount || 0)).toLocaleString()} Ks</span></div>
+              ))}
+              <div className="flex justify-between text-sm font-black border-t border-[#2C2420]/10 pt-1"><span>စုစုပေါင်း</span><span className="font-mono">{total.toLocaleString()} Ks</span></div>
+            </div>
+            {isCreditMode ? (
               /* ── Credit (အကြွေး) checkout ── */
               <>
                 <div className="flex justify-between items-center mb-5">
@@ -1358,9 +1684,31 @@ export default function PosPage() {
                 <div className="bg-amber-50 rounded-xl p-4 mb-5">
                   <div className="flex justify-between items-baseline">
                     <span className="font-display italic text-lg text-amber-700">အကြွေးပမာဏ</span>
-                    <span className="font-mono text-2xl font-black text-amber-800">{total.toLocaleString()} MMK</span>
+                    <span className="font-mono text-2xl font-black text-amber-800">{total.toLocaleString()} Ks</span>
                   </div>
                   <p className="text-xs text-amber-600 mt-2 font-bold">⚠️ ပစ္စည်းများကို ထုတ်ပေးမည်၊ ငွေကိုနောက်မှ ရယူမည်</p>
+                </div>
+                <div className="space-y-3 mb-5">
+                  <label className="block text-[10px] font-black uppercase tracking-widest opacity-60">ပေးရမည့်ရက်</label>
+                  <input type="date" value={creditDueDate} onChange={e => setCreditDueDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border text-sm" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }} />
+                  <label className="block text-[10px] font-black uppercase tracking-widest opacity-60">ယခု ပေးငွေ (တစ်စိတ်တစ်ပိုင်း)</label>
+                  <input inputMode="decimal" value={partialCash} onChange={e => setPartialCash(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="ယခု ပေးငွေ — မပေးလျှင် ဗလာထားပါ" className="w-full px-3 py-2 rounded-lg border text-sm" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }} />
+                  {(parseFloat(partialCash) || 0) > 0 && (
+                    <>
+                      <label className="block text-[10px] font-black uppercase tracking-widest opacity-60">ရငွေ</label>
+                      <input inputMode="decimal" value={creditTendered} onChange={e => setCreditTendered(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="ပေးသောငွေ" className="w-full px-3 py-2 rounded-lg border text-sm" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }} />
+                      {(parseFloat(creditTendered) || 0) >= Math.min(total, parseFloat(partialCash) || 0) && (
+                        <div className="flex justify-between text-sm font-bold"><span>ပြန်အမ်းငွေ</span><span className="font-mono">{((parseFloat(creditTendered) || 0) - Math.min(total, parseFloat(partialCash) || 0)).toLocaleString()} Ks</span></div>
+                      )}
+                      <div className="flex justify-between text-sm font-bold"><span>ကျန်အကြွေး</span><span className="font-mono">{Math.max(0, total - Math.min(total, parseFloat(partialCash) || 0)).toLocaleString()} Ks</span></div>
+                    </>
+                  )}
+                  {!currentCustomer && (
+                    <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                      <input type="checkbox" checked={saveAsCustomer} onChange={e => setSaveAsCustomer(e.target.checked)} />
+                      ဝယ်သူအဖြစ် သိမ်းမည်
+                    </label>
+                  )}
                 </div>
                 <button onClick={handleCreditCheckout} disabled={(!newCustomerName && !currentCustomer) || isProcessing}
                   className="w-full py-4 bg-amber-600 text-white rounded-xl font-black uppercase tracking-widest hover:bg-amber-700 transition-colors disabled:opacity-40">
@@ -1429,21 +1777,32 @@ export default function PosPage() {
                 <div className="bg-[#2C2420]/5 rounded-xl p-4 mb-5">
                   <div className="flex justify-between items-baseline">
                     <span className="font-display italic text-lg opacity-60">ကျသင့်ငွေ</span>
-                    <span className="font-mono text-2xl font-black text-[#2C2420]">{total.toLocaleString()} MMK</span>
+                    <span className="font-mono text-2xl font-black text-[#2C2420]">{total.toLocaleString()} Ks</span>
                   </div>
                   {loyaltyOn && currentCustomer && (
                     <div className="mt-3 pt-3 border-t border-[#2C2420]/10 flex justify-between text-xs">
                       <span className="opacity-60">{currentCustomer.name}</span>
-                      <span className="font-black text-emerald-600">+{pointsEarned} မှတ်</span>
+                      <span className="font-black text-emerald-600">+{pointsEarned} မှတ်{customerTier && customerTier.multiplier > 1 ? ' (အဆင့် ' + customerTier.tier + ' ×' + customerTier.multiplier + ')' : ''}</span>
                     </div>
                   )}
                 </div>
+                {paymentMethod === 'cash' && (
+                  <div className="space-y-2 mb-5">
+                    <label className="block text-[10px] font-black uppercase tracking-widest opacity-60">ရငွေ</label>
+                    <input inputMode="decimal" value={tendered} onChange={e => setTendered(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="ပေးသောငွေ" className="w-full px-3 py-2 rounded-lg border text-sm" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }} />
+                    {(parseFloat(tendered) || 0) >= total && (
+                      <div className="flex justify-between text-sm font-bold"><span>ပြန်အမ်းငွေ</span><span className="font-mono">{((parseFloat(tendered) || 0) - total).toLocaleString()} Ks</span></div>
+                    )}
+                  </div>
+                )}
                 <button onClick={handleCheckout} disabled={isProcessing}
                   className="w-full py-4 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
                   အတည်ပြုမည်
                 </button>
               </>
             )
+            }
+            </>
           ) : (
             /* ── Success screen ── */
             <div className="text-center py-4 space-y-5">
@@ -1454,7 +1813,7 @@ export default function PosPage() {
                 <h2 className="font-display italic text-2xl text-[#2C2420]">
                   {isCreditMode ? 'အကြွေး မှတ်ပြီးပါပြီ' : 'ငွေချေမှု အောင်မြင်သည်'}
                 </h2>
-                <p className="text-sm opacity-50 mt-1 font-mono">{total.toLocaleString()} MMK</p>
+                <p className="text-sm opacity-50 mt-1 font-mono">{total.toLocaleString()} Ks</p>
               </div>
               <div className="flex flex-col gap-2 pt-2">
                 {modules.recipe && cart.some(i => (i.recipeSnapshot ?? []).length > 0 && !i.area) && (
@@ -1463,17 +1822,18 @@ export default function PosPage() {
                     <Printer size={16} /> မီးဖိုချောင် လက်မှတ်ထုတ်မည်
                   </button>
                 )}
-                  <button onClick={() => {
-                    void printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
+                  <button disabled={autoPrinted} onClick={() => {
+                    void printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? Math.max(0, total - (lastPayment?.paid ?? 0)) : undefined, tenderedAmount: lastPayment?.tendered, changeAmount: lastPayment?.change, saleRef: lastSaleRef ?? undefined });
                     resetCart();
-                  }} className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
-                    <Printer size={16} /> ပြေစာထုတ်မည်
+                  }} className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F] disabled:opacity-40">
+                    <Printer size={16} /> {autoPrinted ? 'ပြေစာ ထုတ်ပြီးပါပြီ' : 'ပြေစာထုတ်မည်'}
                   </button>
-                <button onClick={resetCart}
+                <button onClick={() => resetCart(true)}
                   className="w-full py-3 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#2C2420]/5">
                   ဆက်ရောင်းမည်
                 </button>
               </div>
+              <div className="text-[10px] font-bold opacity-50 text-center">ပြေစာ ပြန်ထုတ်ရန် Return စာမျက်နှာတွင် ရှာပါ</div>
             </div>
           )}
         </div>
@@ -1488,7 +1848,7 @@ export default function PosPage() {
 
         {/* Modifier picker modal */}
         {pickerProduct && (
-          <Modal open={true} onClose={() => { setPickerProduct(null); setPickerSelections({}); setPickerEditKey(null); }} title={pickerProduct.name}>
+          <Modal open={true} onClose={() => { setPickerProduct(null); setPickerSelections({}); setPickerEditKey(null); }} title={pickerProduct.name + ' — ရွေးချယ်စရာများ'}>
             <div className="space-y-4">
               {(pickerProduct.modifierGroups ?? []).map(g => (
                 <div key={g.id} className="space-y-2">
@@ -1502,13 +1862,17 @@ export default function PosPage() {
                         <button key={opt.id} type="button" onClick={() => togglePickerOption(g.id, opt.id, g.multi)}
                           className="px-3 py-2 rounded-xl text-[11px] font-black border"
                           style={sel ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink)' }}>
-                          {opt.name}{opt.priceDelta > 0 ? ' +' + opt.priceDelta.toLocaleString() : ''}
+                          {opt.name}{opt.priceDelta > 0 ? ' +' + opt.priceDelta.toLocaleString() + ' Ks' : ''}
                         </button>
                       );
                     })}
                   </div>
                 </div>
               ))}
+              {(() => {
+                const missing = (pickerProduct.modifierGroups ?? []).find(g => g.required && (pickerSelections[g.id] ?? []).length === 0);
+                return missing ? (<div className="text-xs font-bold text-red-500">{missing.name} ရွေးပါ</div>) : null;
+              })()}
               <button
                 disabled={(pickerProduct.modifierGroups ?? []).some(g => g.required && (pickerSelections[g.id] ?? []).length === 0)}
                 onClick={confirmPickerAdd}
@@ -1547,10 +1911,10 @@ export default function PosPage() {
               <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--ink2)' }}>
                 ပစ္စည်းလက်ကျန်ကို မလျှော့ပါ — ဈေးနှုန်းစာရင်းသာ ထုတ်ပေးသည်
               </div>
-              <input value={quoteCustomerName} onChange={e => setQuoteCustomerName(e.target.value)} placeholder="ဝယ်သူ အမည်"
+              <input value={quoteCustomerName} onChange={e => setQuoteCustomerName(e.target.value)} placeholder="ဝယ်သူ အမည် (မဖြစ်မနေ မဟုတ်)"
                 className="w-full rounded-xl p-3 text-xs focus:outline-none"
                 style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
-              <input value={quotePhone} onChange={e => setQuotePhone(e.target.value)} placeholder="ဖုန်းနံပါတ်"
+              <input value={quotePhone} onChange={e => setQuotePhone(e.target.value)} placeholder="ဖုန်းနံပါတ် (မဖြစ်မနေ မဟုတ်)"
                 className="w-full rounded-xl p-3 text-xs focus:outline-none"
                 style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
               <div>
@@ -1564,7 +1928,7 @@ export default function PosPage() {
                 className="w-full rounded-xl p-3 text-xs focus:outline-none resize-none"
                 style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
               <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>
-                စုစုပေါင်း: {getQuoteTotals().total.toLocaleString()} MMK
+                စုစုပေါင်း: {getQuoteTotals().total.toLocaleString()} Ks
               </div>
               {loyaltyOn && (
                 <div className="text-[10px] font-bold" style={{ color: 'var(--ink2)' }}>
@@ -1608,13 +1972,14 @@ export default function PosPage() {
                   onKeyDown={e => { if (e.key === 'Enter') addServiceItem(); }} />
               </div>
               <div>
-                <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဈေးနှုန်း (MMK)</label>
+                <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဈေးနှုန်း (Ks)</label>
                 <input type="number" value={svcPrice} onChange={e => setSvcPrice(e.target.value)}
                   placeholder="0"
                   className="w-full rounded-xl p-3 font-mono font-black text-xl focus:outline-none"
                   style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                   onKeyDown={e => { if (e.key === 'Enter') addServiceItem(); }} />
               </div>
+              {(svcProduct || svcEditKey) && (<>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကျယ် (ပေ)</label>
@@ -1642,8 +2007,9 @@ export default function PosPage() {
                 const w = parseFloat(svcAreaWidth) || 0; const l = parseFloat(svcAreaLength) || 0; const r = parseFloat(svcAreaRate) || 0;
                 if (!(w > 0 && l > 0 && r > 0)) return null;
                 const sq = Math.round(w * l * 100) / 100;
-                return (<div className="text-xs font-bold text-center" style={{ color: 'var(--ink2)' }}>{sq} sq ft × {r.toLocaleString()} = {Math.round(sq * r).toLocaleString()} MMK</div>);
+                return (<div className="text-xs font-bold text-center" style={{ color: 'var(--ink2)' }}>ဧရိယာ {sq} စတုရန်းပေ × {r.toLocaleString()} = {Math.round(sq * r).toLocaleString()} Ks</div>);
               })()}
+              </>)}
               <div className="flex gap-3 pt-1">
                 <button onClick={() => { clearSvcForm(); setServiceModal(false); }}
                   className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs border"

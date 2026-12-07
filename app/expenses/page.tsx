@@ -20,6 +20,7 @@ export default function ExpensesPage() {
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<string>('other');
+  const [method, setMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
 
   const allExpenses = useLiveQuery(() => db.expenses.orderBy('date').reverse().toArray());
@@ -38,10 +39,10 @@ export default function ExpensesPage() {
     e.preventDefault();
     if (!description || !amount) return;
     await db.expenses.add({
-      description, amount: parseFloat(amount), category,
+      description, amount: parseFloat(amount), category, method,
       date: new Date(date).getTime(), createdAt: Date.now(),
     });
-    setDescription(''); setAmount(''); setCategory('other');
+    setDescription(''); setAmount(''); setCategory('other'); setMethod('cash');
     setIsModalOpen(false);
   };
 
@@ -53,9 +54,9 @@ export default function ExpensesPage() {
     <div className="space-y-8">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
         <div>
-          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>Expenses</h1>
+          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>အသုံးစရိတ်များ</h1>
           <p className="text-sm font-bold uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>
-            လုပ်ငန်းExpensesကို စီမံခန့်ခွဲရန်
+            လုပ်ငန်းအသုံးစရိတ်များကို စီမံခန့်ခွဲရန်
           </p>
         </div>
         <button
@@ -77,7 +78,7 @@ export default function ExpensesPage() {
             စုစုပေါင်း အသုံးစရိတ်
           </div>
           <div className="text-3xl font-display italic" style={{ color: 'var(--ink)' }}>
-            {totalExpenses.toLocaleString()} <span className="text-base">MMK</span>
+            {totalExpenses.toLocaleString()} <span className="text-base">Ks</span>
           </div>
         </div>
         {CATEGORIES.slice(0, 2).map(cat => {
@@ -91,7 +92,7 @@ export default function ExpensesPage() {
                 {cat.label} စုစုပေါင်း
               </div>
               <div className="text-3xl font-display italic" style={{ color: 'var(--ink)' }}>
-                {total.toLocaleString()} <span className="text-base">MMK</span>
+                {total.toLocaleString()} <span className="text-base">Ks</span>
               </div>
             </div>
           );
@@ -141,12 +142,15 @@ export default function ExpensesPage() {
                       <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>
                         {cat?.label}
                       </div>
+                      <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--ink-light)' }}>
+                        {expense.method === 'kpay' ? 'KPay' : expense.method === 'card' ? 'ကတ်' : 'ငွေသား'}
+                      </div>
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-5">
                   <div className="font-mono font-black text-lg text-red-500">
-                    -{expense.amount.toLocaleString()} MMK
+                    -{expense.amount.toLocaleString()} Ks
                   </div>
                   <button onClick={() => expense.id && handleDelete(expense.id)}
                     className="p-2 text-red-400 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100">
@@ -183,7 +187,7 @@ export default function ExpensesPage() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[9px] uppercase font-black tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (MMK)</label>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (Ks)</label>
                   <input type="number" step="1" required placeholder="0"
                     className="w-full rounded-xl py-3 px-4 font-mono font-black focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -214,6 +218,21 @@ export default function ExpensesPage() {
                     </button>
                   ))}
                 </div>
+              </div>
+              <div>
+                <label className="text-[9px] uppercase font-black tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပေးချေမှုနည်းလမ်း</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {([['cash', 'ငွေသား'], ['kpay', 'KPay'], ['card', 'ကတ်']] as const).map(([id, label]) => (
+                    <button key={id} type="button" onClick={() => setMethod(id)}
+                      className="py-2.5 rounded-xl border text-xs font-bold transition-all"
+                      style={method === id
+                        ? { background: 'var(--ink)', borderColor: 'var(--ink)', color: 'var(--gold-pale)' }
+                        : { background: 'var(--card2)', borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] font-bold mt-1.5" style={{ color: 'var(--ink-light)' }}>ငွေသားဖြင့်သာ ပေးချေသော အသုံးစရိတ်ကို Cash Session တွင် ရေတွက်သည်။</p>
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setIsModalOpen(false)}

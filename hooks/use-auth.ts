@@ -17,7 +17,7 @@
 // signed-in shop before the first staff doc exists.
 import React, { useState, useEffect, useCallback, createContext, useContext, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type AuthSession, type User, getActiveSession, saveStaffSession, clearStaffSessions, saveSettings } from '@/lib/db';
+import { db, type AuthSession, type User, getActiveSession, saveStaffSession, clearStaffSessions, saveSettings, getSettings } from '@/lib/db';
 import { isFirebaseConfigured } from '@/lib/firebase';
 
 export interface ShopIdentity {
@@ -372,6 +372,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await syncMod.ensureShopDoc(cred.user.uid, shopName.trim() || email.trim(), email.trim());
       } catch { /* shop doc is created again on first sync */ }
       await handleSignedIn({ uid: cred.user.uid, email: cred.user.email, emailVerified: cred.user.emailVerified });
+      try {
+        const local = await getSettings();
+        if (local.shopName === 'My Shop') await saveSettings({ shopName: shopName.trim() });
+      } catch { /* best-effort: the sidebar falls back to the email/shop name */ }
       writeFreshShop(cred.user.uid, true);
       writeUploadState(cred.user.uid, 'pending');
       setUploadStateValue('pending');

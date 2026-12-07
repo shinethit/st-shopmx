@@ -11,6 +11,7 @@ import { db } from '@/lib/db';
 import { useAuth } from '@/hooks/use-auth';
 import { isFirebaseConfigured } from '@/lib/firebase';
 import { photoSrc } from '@/lib/cloudinary';
+import { Eye, EyeOff } from 'lucide-react';
 
 const inputCls = 'w-full rounded-xl py-3 px-4 text-sm focus:outline-none focus:ring-2 font-bold';
 const btnCls = 'w-full py-3.5 rounded-xl font-black uppercase tracking-widest text-xs transition-colors';
@@ -106,6 +107,9 @@ function EntryScreen() {
           <h1 className="font-display italic text-2xl font-black" style={{ color: 'var(--ink)' }}>ဆိုင်အကောင့် ဝင်ရန်</h1>
           <p className="text-[10px] font-bold opacity-50 mt-1" style={{ color: 'var(--ink2)' }}>
             {mode === 'signup' ? 'အကောင့်အသစ် ဖွင့်ပြီး Cloud Sync စတင်မည်' : mode === 'forgot' ? 'Password ပြန်သတ်မှတ်ရန် Email ပို့မည်' : 'ဆိုင်အကောင့်ဖြင့် ဝင်မှ အက်ပ်ကို သုံးနိုင်မည်'}
+          </p>
+          <p className="text-[10px] font-bold opacity-50 mt-1" style={{ color: 'var(--ink2)' }}>
+            အဆင့် ၁ — ဆိုင်အကောင့် ဝင်ပါ။ အဆင့် ၂ — ဝန်ထမ်း + PIN ထည့်ပါ။ ပြီးမှ နေ့စဉ် PIN ဖြင့်သာ ဝင်ရမည်။
           </p>
         </div>
         {!configured && (
@@ -274,7 +278,7 @@ function StaffPicker() {
             ))}
           </div>
           {activeStaff.length === 0 && (
-            <p className="text-xs font-bold opacity-50 text-center" style={{ color: 'var(--ink2)' }}>အသုံးပြုနိုင်သော ဝန်ထမ်း မရှိသေးပါ</p>
+            <p className="text-xs font-bold opacity-50 text-center" style={{ color: 'var(--ink2)' }}>ဝန်ထမ်းအားလုံး အသုံးမပြုပါ ဖြစ်နေသည် — ဆိုင်အကောင့်မှ ထွက်၍ Admin ဖြင့် ပြန်ဝင်ပါ။</p>
           )}
           {selected && (
             <div>
@@ -284,6 +288,7 @@ function StaffPicker() {
               ) : (
                 <PinPad disabled={busy} onComplete={handleComplete} />
               )}
+              {locked && (<p className="text-center text-[10px] font-bold opacity-60 mt-2" style={{ color: 'var(--ink2)' }}>Admin ဖြင့် ဝင်ရန် အောက်က ဆိုင်အကောင့် ပြောင်းမည် ကို နှိပ်ပါ။</p>)}
               {msg && <p className="text-center text-xs font-bold text-red-500 mt-2">{msg}</p>}
             </div>
           )}
@@ -300,10 +305,13 @@ function StaffPicker() {
 }
 
 function CreateFirstStaff() {
-  const { shop, selectStaff, selectProvisional, signOutShop } = useAuth();
+  const { shop, shopState, staffSnapshotReceived, selectStaff, selectProvisional, signOutShop } = useAuth();
+  const provisionalNotReady = shopState !== 'cached-offline' && !staffSnapshotReceived;
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [showConfirmPin, setShowConfirmPin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -332,31 +340,38 @@ function CreateFirstStaff() {
         <div className="text-center">
           <h1 className="font-display italic text-2xl font-black" style={{ color: 'var(--ink)' }}>ပထမဆုံး ဝန်ထမ်း ထည့်မည်</h1>
           <p className="text-[10px] font-bold opacity-50 mt-1 leading-relaxed" style={{ color: 'var(--ink2)' }}>
-            {shop?.email} အတွက် Master Admin တစ်ဦး ထည့်ပါ။ ဤဝန်ထမ်းက နောက်ဝန်ထမ်းများကို စီမံနိုင်မည်။
+            {shop?.email} အတွက် Master Admin တစ်ဦး ထည့်ပါ။ ဤဝန်ထမ်းက အရာအားလုံး လုပ်နိုင်ပြီး နောက်ဝန်ထမ်းများကို စီမံနိုင်မည်။
           </p>
         </div>
         <VerifyReminder />
         <form onSubmit={submit} className="rounded-3xl p-6 space-y-4 shadow-sm" style={{ backgroundColor: 'var(--card)', border: '1px solid var(--line)' }}>
           <div>
             <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block" style={{ color: 'var(--ink-light)' }}>အမည်</label>
-            <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} value={username} onChange={e => setUsername(e.target.value)} placeholder="ဥပမာ admin" />
+            <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} value={username} onChange={e => setUsername(e.target.value)} placeholder="ဥပမာ မောင်မောင်" />
           </div>
           <div>
             <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block" style={{ color: 'var(--ink-light)' }}>PIN (၈ လုံး)</label>
-            <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} type="password" inputMode="numeric" maxLength={8} value={pin} onChange={e => setPin(e.target.value)} placeholder="••••••••" />
+            <div className="relative">
+              <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={8} value={pin} onChange={e => setPin(e.target.value)} placeholder="••••••••" />
+              <button type="button" onClick={() => setShowPin(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2" aria-label={showPin ? 'PIN ဖျောက်မည်' : 'PIN ပြမည်'} style={{ color: 'var(--ink-light)' }}>{showPin ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+            </div>
           </div>
           <div>
             <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block" style={{ color: 'var(--ink-light)' }}>PIN ထပ်ရိုက်</label>
-            <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} type="password" inputMode="numeric" maxLength={8} value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••••••" />
+            <div className="relative">
+              <input className={inputCls} style={{ background: 'var(--card2)', color: 'var(--ink)' }} type={showConfirmPin ? 'text' : 'password'} inputMode="numeric" maxLength={8} value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••••••" />
+              <button type="button" onClick={() => setShowConfirmPin(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2" aria-label={showConfirmPin ? 'PIN ဖျောက်မည်' : 'PIN ပြမည်'} style={{ color: 'var(--ink-light)' }}>{showConfirmPin ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+            </div>
           </div>
           {error && <p className="text-xs font-bold text-red-500">{error}</p>}
           <button type="submit" disabled={busy} className={btnCls} style={{ background: 'var(--gold)', color: '#1a0a00', opacity: busy ? 0.5 : 1 }}>
             {busy ? 'လုပ်ဆောင်နေသည်…' : 'ဝန်ထမ်း ထည့်ပြီး ဝင်မည်'}
           </button>
         </form>
-        <button onClick={() => { void selectProvisional(); }} className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs" style={{ border: '1px solid var(--line)', color: 'var(--ink2)' }}>
+        <button onClick={() => { void selectProvisional(); }} disabled={provisionalNotReady} className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-40" style={{ border: '1px solid var(--line)', color: 'var(--ink2)' }}>
           ဝန်ထမ်း မထည့်ဘဲ ဆိုင်ပိုင်ရှင်အဖြစ် ဆက်မည်
         </button>
+        {provisionalNotReady && (<p className="text-center text-[10px] font-bold opacity-50" style={{ color: 'var(--ink2)' }}>စစ်ဆေးနေသည်...</p>)}
         <button onClick={() => { void signOutShop(); }} className="w-full text-center text-[11px] font-bold" style={{ color: 'var(--ink-light)' }}>
           ဆိုင်အကောင့် ပြောင်းမည် (ထွက်မည်)
         </button>
@@ -457,6 +472,9 @@ export function BindingScreen({ onDone }: { onDone: () => void }) {
             <span>Cloud တွင် ဒေတာ</span>
             <span className="font-mono">{remoteHasData ? 'ရှိသည်' : shopDocState === 'missing' ? 'မရှိသေးပါ' : 'စစ်ဆေးနေသည်…'}</span>
           </div>
+          {counts !== null && localTotal === 0 && !remoteHasData && shopDocState === 'missing' && (
+            <p className="text-[11px] font-bold leading-relaxed" style={{ color: 'var(--ink2)' }}>ဆိုင်အသစ်ဖြစ်သည် — ဒေတာ မရှိသေးပါ။ ဆက်သွားနိုင်ပါသည်။</p>
+          )}
           {remoteHasData && localTotal > 0 && (
             <p className="text-[11px] font-bold leading-relaxed p-3 rounded-xl" style={{ background: 'rgba(197,162,74,0.12)', border: '1px solid rgba(197,162,74,0.35)', color: 'var(--ink)' }}>
               Cloud တွင် ဒေတာ ရှိနေပြီး ဤစက်တွင်လည်း ဒေတာ ရှိသည်။ Download ကို ရွေးလျှင် Cloud ဒေတာကို သုံးမည် — စက်တွင်းဒေတာကို မတင်ပါ။ စက်တွင်းမှတ်တမ်းများသည် စက်တွင် ကျန်နေပြီး Cloud နှင့် ကွဲလွဲလျှင် အသစ်ဆုံးအချိန်ဖြင့် ဆုံးဖြတ်မည်။
@@ -588,7 +606,8 @@ export function GateFlow() {
     );
   }
   const bindingNeeded = staffPulled && !dismissedBinding && (uploadState === 'pending' || (uploadState === 'unknown' && (shopDocState === 'missing' || (countsTotal != null && countsTotal > 0))));
-  if (showBinding || bindingNeeded) {
+  const freshShopSkip = countsTotal === 0 && shopDocState === 'missing';
+  if (showBinding || (bindingNeeded && !freshShopSkip)) {
     return <BindingScreen onDone={() => { setDismissedBinding(true); setShowBinding(false); }} />;
   }
   if (staffKnownEmpty) return <CreateFirstStaff />;

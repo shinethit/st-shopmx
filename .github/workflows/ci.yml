@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Advisory only: tsc currently reports pre-existing errors on
+      # main, so a hard gate would fail every run. This step surfaces
+      # type errors without blocking the build.
+      - run: npx tsc --noEmit
+        continue-on-error: true

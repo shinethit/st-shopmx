@@ -169,6 +169,7 @@ export default function UpdateChecker() {
   const changes = latest && latest.changesMy && latest.changesMy.length > 0
     ? latest.changesMy
     : (latest && latest.changesEn ? latest.changesEn : []);
+  const usingEnFallback = !(latest && latest.changesMy && latest.changesMy.length > 0) && (latest?.changesEn?.length ?? 0) > 0;
 
   return (
     <>
@@ -184,14 +185,15 @@ export default function UpdateChecker() {
             <h2 className="font-display italic text-xl text-[#2C2420] mb-1">ဗားရှင်းအသစ် ရရှိပါပြီ</h2>
             <p className="text-xs font-bold text-[#2C2420]/60 mb-4">လက်ရှိဗားရှင်း {loadedVersion} — အသစ်ဗားရှင်း {latest.version}</p>
             <div className="text-sm font-black text-[#2C2420] mb-2">ဤ Version မှာ ပြောင်းလဲထားသည်များကတော့</div>
-            <ul className="list-disc pl-5 space-y-1 text-xs font-bold text-[#2C2420]/70 mb-5">
+            {usingEnFallback && (<p className="text-[10px] font-bold text-[#8B6B4F] mb-2">မြန်မာဘာသာ ပြောင်းလဲချက် မရှိသေးပါ — အင်္ဂလိပ်လို ပြထားသည်။</p>)}
+            <ul className="list-disc pl-5 space-y-1 text-xs font-bold text-[#2C2420]/70 mb-5 max-h-40 overflow-y-auto">
               {changes.map((c, i) => (<li key={i}>{c}</li>))}
             </ul>
             {updating && updateProgress && (
               <p className="text-xs font-bold text-[#8B6B4F] mb-3">{updateProgress}</p>
             )}
             {!updating && (
-              <p className="text-xs font-bold text-[#8B6B4F] mb-3">{String(countdown).replace(/\d/g, (d) => '၀၁၂၃၄၅၆၇၈၉'[Number(d)])} စက္ကန့်အတွင်း အလိုအလျောက် Update လုပ်ပါမည်…</p>
+              <p className="text-xs font-bold text-[#8B6B4F] mb-3">{String(countdown).replace(/\d/g, (d) => '၀၁၂၃၄၅၆၇၈၉'[Number(d)])} စက္ကန့်အတွင်း အလိုအလျောက် Update လုပ်ပါမည် — မသိမ်းရသေးသော စာရင်းများ ပျက်နိုင်ပါသည်။ ရောင်းချမှု လုပ်နေလျှင် အမြန် အပြီးသတ်ပါ။</p>
             )}
             <div className="flex gap-3">
               <button onClick={() => { void applyUpdate(); }} disabled={updating}

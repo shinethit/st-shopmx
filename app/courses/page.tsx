@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { db, type Course, type CourseBatch, type Enrollment, type FeePayment, type ShopModules, getSettings } from '@/lib/db';
+import { db, type Course, type CourseBatch, type Enrollment, type FeePayment, type ShopModules, getSettings, getActiveCashSessionId } from '@/lib/db';
 import { printEnrollmentReceiptDocument } from '@/lib/print';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
+import Link from 'next/link';
 import { Search, X, Printer, Plus, Edit2, CheckCircle, Clock, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
@@ -23,12 +24,12 @@ function calcDiscount(amount: number, dtype: 'fixed' | 'percent', dvalue: number
 
 function discountLabel(amount: number, dtype: 'fixed' | 'percent', value: number, reason?: string): string {
   if (amount <= 0) return '—';
-  const base = dtype === 'percent' ? value + '%' : amount.toLocaleString() + ' MMK';
+  const base = dtype === 'percent' ? value + '%' : amount.toLocaleString() + ' Ks';
   return reason ? base + ' · ' + reason : base;
 }
 
 function methodLabel(m: FeePayment['method']): string {
-  return m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'Card';
+  return m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'ကတ်';
 }
 
 function toDateInput(ts: number): string {
@@ -37,7 +38,7 @@ function toDateInput(ts: number): string {
 
 const ENROLL_STATUS_LABEL: Record<Enrollment['status'], string> = {
   open: 'မပေးရသေး',
-  partial: 'တစ်ဝက်',
+  partial: 'တစ်စိတ်တစ်ပိုင်း',
   paid: 'ပြည့်ဆပ်ပြီ',
   cancelled: 'ပယ်ဖျက်ပြီး',
 };
@@ -46,8 +47,8 @@ function EnrollStatusBadge({ enr }: { enr: Enrollment }) {
   const remaining = enr.total - enr.paidAmount;
   if (enr.status === 'paid') return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-emerald-50 text-emerald-700 px-2 py-1 rounded-full"><CheckCircle size={10} /> ပြည့်ဆပ်ပြီ</span>;
   if (enr.status === 'cancelled') return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded-full"><X size={10} /> ပယ်ဖျက်ပြီး</span>;
-  if (enr.status === 'partial') return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-amber-50 text-amber-700 px-2 py-1 rounded-full"><Clock size={10} /> {remaining.toLocaleString()} ကျန်</span>;
-  return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-red-50 text-red-600 px-2 py-1 rounded-full"><AlertCircle size={10} /> {remaining.toLocaleString()} MMK</span>;
+  if (enr.status === 'partial') return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-amber-50 text-amber-700 px-2 py-1 rounded-full"><Clock size={10} /> တစ်စိတ်တစ်ပိုင်း ပေးပြီး</span>;
+  return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-red-50 text-red-600 px-2 py-1 rounded-full"><AlertCircle size={10} /> မပေးရသေး · {remaining.toLocaleString()} Ks</span>;
 }
 
 // Enrollment receipts are printed by lib/print.ts (printEnrollmentReceiptDocument, v2.6).
@@ -57,6 +58,7 @@ export default function CoursesPage() {
   const settingsRow = useLiveQuery(() => db.settings.toCollection().first());
   const modules: ShopModules = { ...DEFAULT_MODULES, ...(settingsRow?.modules ?? {}) };
   const coursesOn = modules.courses === true;
+  const [coursesBannerDismissed, setCoursesBannerDismissed] = useState(() => { try { return localStorage.getItem('st-pos:h35-courses-dismissed') === '1'; } catch { return false; } });
   const feesOn = modules.fees === true;
   const [tab, setTab] = useState<'courses' | 'batches' | 'enrollments'>('courses');
   const [search, setSearch] = useState('');
@@ -169,7 +171,7 @@ export default function CoursesPage() {
     const course = courseOf(baCourse);
     if (!course) { alert('သင်တန်း ရွေးပါ'); return; }
     if (!baName.trim()) { alert('အတန်းခွဲ အမည် ဖြည့်ပါ'); return; }
-    if (!baSchedule.trim()) { alert('အချိန်ဇယား အညွှန်း ဖြည့်ပါ (ဥပမာ Mon · Wed · Fri 09:00–11:00)'); return; }
+    if (!baSchedule.trim()) { alert('အချိန်အညွှန်း ဖြည့်ပါ (ဥပမာ Mon · Wed · Fri 09:00–11:00)'); return; }
     let capacity: number | undefined;
     if (baCapacity.trim() !== '') {
       const cap = parseInt(baCapacity, 10);
@@ -180,7 +182,7 @@ export default function CoursesPage() {
     const end = baEnd ? new Date(baEnd).getTime() : undefined;
     if (start != null && end != null && end < start) { alert('ပြီးဆုံးရက်သည် စတင်ရက်ထက် စော၍ မရပါ'); return; }
     // Unique name per course among ACTIVE batches (tables pattern).
-    const clash = batchList.find(b => b.courseId === course.id && b.active && b.name.trim().toLowerCase() === baName.trim().toLowerCase() && b.id !== editingBatch?.id);
+    const clash = batchList.find(b => String(b.courseId) === String(course.id) && b.active && b.name.trim().toLowerCase() === baName.trim().toLowerCase() && b.id !== editingBatch?.id);
     if (clash) { alert('ဤသင်တန်းတွင် "' + baName.trim() + '" အမည်ရှိ အတန်းခွဲ ရှိနေပြီးဖြစ်သည်'); return; }
     const now = Date.now();
     if (editingBatch?.id != null) {
@@ -217,6 +219,7 @@ export default function CoursesPage() {
   const [enDiscType, setEnDiscType] = useState<'fixed' | 'percent'>('fixed');
   const [enDiscValue, setEnDiscValue] = useState('');
   const [enDiscReason, setEnDiscReason] = useState('');
+  const [enOther, setEnOther] = useState(false);
 
   const onBatchChange = (value: string) => {
     setEnBatch(value);
@@ -319,12 +322,13 @@ export default function CoursesPage() {
     // re-checked inside. A payment on a cancelled enrollment is
     // refused.
     let refused = '';
-    await db.transaction('rw', db.feePayments, db.enrollments, async () => {
+    const sessionId = await getActiveCashSessionId();
+    await db.transaction('rw', db.feePayments, db.enrollments, db.cashMovements, async () => {
       const fresh = await db.enrollments.get(enrollId);
       if (!fresh || fresh.status === 'cancelled') { refused = 'ဤအပ်နှံမှု ပယ်ဖျက်ပြီးဖြစ်သည်'; return; }
       const remaining = Math.max(0, fresh.total - fresh.paidAmount);
       if (remaining <= 0) { refused = 'ပေးစရာ မကျန်ပါ'; return; }
-      if (amt > remaining) { refused = 'ကျန်ရှိသော ပမာဏမှာ ' + remaining.toLocaleString() + ' MMK သာ ဖြစ်ပါသည်'; return; }
+      if (amt > remaining) { refused = 'ကျန်ရှိသော ပမာဏမှာ ' + remaining.toLocaleString() + ' Ks သာ ဖြစ်ပါသည်'; return; }
       const newPaid = fresh.paidAmount + amt;
       const newStatus: Enrollment['status'] = newPaid >= fresh.total ? 'paid' : 'partial';
       await db.feePayments.add({
@@ -333,6 +337,9 @@ export default function CoursesPage() {
         createdBy: session?.username ?? 'unknown', createdAt: Date.now(),
       });
       await db.enrollments.update(enrollId, { paidAmount: newPaid, status: newStatus, updatedAt: Date.now() });
+      if (payMethod === 'cash') {
+        await db.cashMovements.add({ sessionId, type: 'cashIn', amount: amt, method: 'cash', reason: 'သင်တန်းကြေး — ' + fresh.name + ' · ' + fresh.courseName + ' · ' + fresh.batchName, createdBy: session?.username ?? 'unknown', createdAt: Date.now() });
+      }
     });
     if (refused) { alert(refused); return; }
     setPayEnr(null);
@@ -342,11 +349,13 @@ export default function CoursesPage() {
   const [discType, setDiscType] = useState<'fixed' | 'percent'>('fixed');
   const [discValue, setDiscValue] = useState('');
   const [discReason, setDiscReason] = useState('');
+  const [coDiscOther, setCoDiscOther] = useState(false);
   const openDiscount = (e: Enrollment) => {
     setDiscEnr(e);
     setDiscType(e.discountType);
     setDiscValue(String(e.discountValue));
     setDiscReason(e.discountReason ?? '');
+    setCoDiscOther(false);
   };
   const submitDiscount = async () => {
     if (!discEnr) return;
@@ -430,16 +439,23 @@ export default function CoursesPage() {
         <div>
           <h1 className="font-display italic text-3xl md:text-4xl mb-1" style={{ color: 'var(--ink)' }}>သင်တန်း</h1>
           <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>Courses · Batches · Enrollments</p>
+          <p className="text-[10px] font-bold mt-1" style={{ color: 'var(--ink-light)' }}>ဤစာမျက်နှာတွင် တက်ရောက်မှတ်တမ်း၊ အမှတ်စာရင်း၊ အချိန်ဇယား မပါပါ — သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှုနှင့် ငွေပေးသွင်းမှုသာ ဖြစ်သည်။</p>
         </div>
         {coursesOn && tab === 'courses' && (<button onClick={() => openCourseForm(null)} className={goldBtn} style={{ background: 'var(--gold)', color: 'var(--ink)' }}><Plus size={14} /> သင်တန်း ထည့်မည်</button>)}
       </div>
+      {!coursesOn && !coursesBannerDismissed && (
+        <div className="rounded-2xl border p-4 flex items-start gap-3" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+          <div className="text-xs font-bold flex-1" style={{ color: 'var(--ink)' }}>သင်တန်း Module ပိတ်ထားသည် — <Link href="/settings" className="underline">Settings → Module များ</Link> မှာ ဖွင့်မှ သင်တန်း၊ အတန်းခွဲနှင့် အပ်နှံမှု ထည့်ခြင်း/ငွေသွင်းခြင်း လုပ်နိုင်မည်။ ရှိပြီးသား စာရင်းများ မပျက်ပါ။</div>
+          <button onClick={() => { try { localStorage.setItem('st-pos:h35-courses-dismissed', '1'); } catch { /* private mode */ } setCoursesBannerDismissed(true); }} className="p-1 rounded-full hover:opacity-70 shrink-0" aria-label="ပိတ်မည်"><X size={16} style={{ color: 'var(--ink)' }} /></button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
-          { label: 'စုစုပေါင်း ပေးပြီး', value: summaries.collected.toLocaleString(), unit: 'MMK', color: 'text-emerald-500' },
-          { label: 'ကျန်ရှိသော', value: summaries.remaining.toLocaleString(), unit: 'MMK', color: 'text-red-500' },
-          { label: 'အပ်နှံမှု (မပြည့်သေး)', value: summaries.active, unit: 'ဦး', color: '' },
-          { label: 'ပြည့်ဆပ်ပြီ', value: summaries.paid, unit: 'ဦး', color: 'text-emerald-500' },
+          { label: 'စုစုပေါင်း ပေးပြီး (အားလုံး)', value: summaries.collected.toLocaleString(), unit: 'Ks', color: 'text-emerald-500' },
+          { label: 'ကျန်ရှိသော (အားလုံး)', value: summaries.remaining.toLocaleString(), unit: 'Ks', color: 'text-red-500' },
+          { label: 'အပ်နှံမှု (မပြည့်သေး)', value: summaries.active, unit: 'ခု', color: '' },
+          { label: 'ပြည့်ဆပ်ပြီ', value: summaries.paid, unit: 'ခု', color: 'text-emerald-500' },
         ].map(s => (
           <div key={s.label} className="p-4 rounded-2xl border shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
             <div className={'text-[9px] font-black uppercase tracking-widest mb-2 ' + s.color} style={!s.color ? { color: 'var(--ink-light)' } : {}}>{s.label}</div>
@@ -485,7 +501,7 @@ export default function CoursesPage() {
                 <input value={coName} onChange={e => setCoName(e.target.value)} placeholder="ဥပမာ English Intermediate" className={inp} style={inpStyle} />
               </div>
               <div>
-                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>သင်တန်းကြေး (MMK) *</label>
+                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>သင်တန်းကြေး (Ks) *</label>
                 <input type="number" value={coFee} onChange={e => setCoFee(e.target.value)} placeholder="0 = အခမဲ့" className={inp} style={inpStyle} />
               </div>
               <div>
@@ -515,7 +531,7 @@ export default function CoursesPage() {
                   {c.trainer && (<div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>သင်ကြားသူ: {c.trainer}</div>)}
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{c.fee === 0 ? 'အခမဲ့' : c.fee.toLocaleString() + ' MMK'}</div>
+                  <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{c.fee === 0 ? 'အခမဲ့' : c.fee.toLocaleString() + ' Ks'}</div>
                 </div>
                 {coursesOn && (<div className="flex gap-1.5 shrink-0">
                   <button onClick={() => openCourseForm(c)} className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}><Edit2 size={10} /> ပြင်ဆင်မည်</button>
@@ -545,7 +561,7 @@ export default function CoursesPage() {
                 <input value={baName} onChange={e => setBaName(e.target.value)} placeholder="ဥပမာ Batch A" className={inp} style={inpStyle} />
               </div>
               <div>
-                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အချိန်ဇယား အညွှန်း *</label>
+                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အချိန်အညွှန်း (စာသား) *</label>
                 <input value={baSchedule} onChange={e => setBaSchedule(e.target.value)} placeholder="ဥပမာ Mon · Wed · Fri 09:00–11:00" className={inp} style={inpStyle} />
                 <p className="text-[9px] font-bold opacity-50 mt-1">အချိန်ဇယား အသေးစိတ် (period) မဟုတ်ပါ — စာသားအညွှန်းသာ ဖြစ်ပါသည်။</p>
               </div>
@@ -610,11 +626,13 @@ export default function CoursesPage() {
                   {batchList.filter(b => b.active).map(b => {
                     const course = courseOf(String(b.courseId));
                     const taken = seatsTaken.get(String(b.id)) ?? 0;
-                    return (<option key={String(b.id)} value={String(b.id)}>{course?.name ?? ''} · {b.name} ({b.capacity != null ? taken + '/' + b.capacity : 'နေရာ အကန့်အသတ် မရှိ'})</option>);
+                    const dates = (b.startDate ? format(b.startDate, 'dd/MM/yyyy') : '') + (b.endDate ? ' → ' + format(b.endDate, 'dd/MM/yyyy') : '');
+                    return (<option key={String(b.id)} value={String(b.id)}>{course?.name ?? ''} · {b.name} ({b.capacity != null ? taken + '/' + b.capacity : 'နေရာ အကန့်အသတ် မရှိ'}{dates ? ' · ' + dates : ''})</option>);
                   })}
                 </select>
               </div>
               <div>
+                {!feesOn && (<div className="text-[10px] font-bold mb-2" style={{ color: 'var(--ink-light)' }}>ကျောင်းသားစာရင်း သုံးရန် ကျောင်းလခ Module ကို Settings မှာ ဖွင့်ပါ — ယခု ဝယ်သူစာရင်းမှ ရွေးရမည်။</div>)}
                 {feesOn && (<div className="flex gap-1 p-1 rounded-xl w-fit mb-2" style={{ background: 'var(--card2)' }}>
                   {([['students', 'ကျောင်းသား'], ['customers', 'ဝယ်သူ']] as const).map(([id, label]) => (
                     <button key={id} type="button" onClick={() => { setPickerOverride(id); setEnLearner(''); }}
@@ -624,6 +642,7 @@ export default function CoursesPage() {
                     </button>
                   ))}
                 </div>)}
+                {feesOn && (<div className="text-[10px] font-bold mb-2" style={{ color: 'var(--ink-light)' }}>ကျောင်းသားကို ရွေးလျှင် အုပ်ထိန်းသူ ဖုန်းကို အလိုအလျောက် ယူသည်။</div>)}
                 <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>{effectivePicker === 'students' ? 'ကျောင်းသား *' : 'ဝယ်သူ (သင်ယူသူ) *'}</label>
                 {effectivePicker === 'students' ? (
                   <select value={enLearner} onChange={e => setEnLearner(e.target.value)} className={inp} style={inpStyle}>
@@ -639,7 +658,7 @@ export default function CoursesPage() {
                 {effectivePicker === 'students' && studentList.filter(s => s.active).length === 0 && (<p className="text-[9px] font-bold opacity-50 mt-1">ကျောင်းသား မရှိသေးပါ — လခ Module မှာ ကျောင်းသား ထည့်ပြီးမှ ရွေးနိုင်ပါမည်။</p>)}
               </div>
               <div>
-                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဈေး (MMK) *</label>
+                <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဈေး (Ks) *</label>
                 <input type="number" value={enPrice} onChange={e => setEnPrice(e.target.value)} placeholder="0" className={inp} style={inpStyle} />
                 <p className="text-[9px] font-bold opacity-50 mt-1">အတန်းခွဲ ရွေးလျှင် သင်တန်းကြေး အလိုအလျောက် ဖြည့်ပေးသည်။ ပြင်နိုင်သည်။</p>
               </div>
@@ -655,10 +674,10 @@ export default function CoursesPage() {
               </div>
               <div className="md:col-span-2">
                 <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>လျှော့စျေး အကြောင်းပြချက် {calcDiscount(parseFloat(enPrice) || 0, enDiscType, parseFloat(enDiscValue) || 0) > 0 ? '(လိုအပ်)' : ''}</label>
-                <input value={enDiscReason} onChange={e => setEnDiscReason(e.target.value)} placeholder="ဥပမာ မောင်နှမ" className={inp} style={inpStyle} />
+                <input id="en-disc-reason" value={enDiscReason} onChange={e => setEnDiscReason(e.target.value)} placeholder={enOther ? 'အခြား အကြောင်းပြချက် ရိုက်ထည့်ပါ' : 'ဥပမာ မောင်နှမ'} className={inp} style={inpStyle} />
                 <div className="flex gap-2 mt-2 flex-wrap">
                   {DISCOUNT_CHIPS.map(chip => (
-                    <button key={chip} type="button" onClick={() => setEnDiscReason(chip)}
+                    <button key={chip} type="button" onClick={() => { if (chip === 'အခြား') { setEnDiscReason(''); setEnOther(true); setTimeout(() => { document.getElementById('en-disc-reason')?.focus(); }, 0); } else if (!enDiscReason.trim()) { setEnDiscReason(chip); } }}
                       className="px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>{chip}</button>
                   ))}
                 </div>
@@ -696,7 +715,7 @@ export default function CoursesPage() {
                       <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>{format(e.createdAt, 'dd/MM/yyyy HH:mm')} · {e.createdBy}{e.discountAmount > 0 ? ' · လျှော့စျေး ' + discountLabel(e.discountAmount, e.discountType, e.discountValue, e.discountReason) : ''}{isCancelled && e.cancelReason ? ' · ပယ်ဖျက်ရသည့် အကြောင်း: ' + e.cancelReason : ''}</div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{e.total.toLocaleString()} MMK</div>
+                      <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{e.total.toLocaleString()} Ks</div>
                       {e.paidAmount > 0 && (<div className="text-[9px] font-mono text-emerald-600">+{e.paidAmount.toLocaleString()} ပေးပြီး</div>)}
                       {remaining > 0 && !isCancelled && (<div className="text-[9px] font-mono text-red-500">{remaining.toLocaleString()} ကျန်</div>)}
                     </div>
@@ -711,13 +730,14 @@ export default function CoursesPage() {
                     {coursesOn && !isCancelled && e.paidAmount === 0 && e.status !== 'paid' && (<button onClick={() => openDiscount(e)}
                       className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}><Edit2 size={10} /> လျှော့စျေး ပြင်မည်</button>)}
                     {coursesOn && !isCancelled && (<button onClick={() => { setCancelEnr(e); setCancelReason(''); }}
-                      className={lineBtn + ' text-red-500'} style={{ borderColor: 'var(--line)' }}>ပယ်ဖျက်မည်</button>)}
+                      className={lineBtn + ' text-red-500'} style={{ borderColor: 'var(--line)' }}>ပယ်ဖျက်ကြောင်း မှတ်မည်</button>)}
                   </div>
+                  {e.paidAmount > 0 && (<div className="text-[9px] font-bold text-amber-700 mt-2">ငွေပေးပြီးနောက် လျှော့ဈေး ပြင်၍မရပါ။</div>)}
                   {expandedId === String(e.id) && (<div className="mt-3 space-y-1">
                     {paymentsForEnroll(String(e.id)).length === 0 && (<p className="text-[9px] font-bold opacity-50">ပေးချေမှု မရှိသေးပါ</p>)}
                     {paymentsForEnroll(String(e.id)).map(p => (
                       <div key={String(p.id)} className="flex items-center justify-between bg-emerald-50 rounded-xl px-3 py-2">
-                        <div><span className="text-xs font-black text-emerald-700">{p.amount.toLocaleString()} MMK</span><span className="text-[9px] opacity-50 ml-2">{methodLabel(p.method)}</span>{p.note && (<span className="text-[9px] opacity-50 ml-2">{p.note}</span>)}</div>
+                        <div><span className="text-xs font-black text-emerald-700">{p.amount.toLocaleString()} Ks</span><span className="text-[9px] opacity-50 ml-2">{methodLabel(p.method)}</span>{p.note && (<span className="text-[9px] opacity-50 ml-2">{p.note}</span>)}</div>
                         <div className="text-[9px] opacity-40 font-mono">{format(p.createdAt, 'dd/MM HH:mm')} · {p.createdBy}</div>
                       </div>
                     ))}
@@ -741,13 +761,13 @@ export default function CoursesPage() {
               <div className="font-bold" style={{ color: 'var(--ink)' }}>{payEnr.name}</div>
               <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{payEnr.courseName} · {payEnr.batchName}</div>
               <div className="border-t pt-3 space-y-1.5" style={{ borderColor: 'var(--line)' }}>
-                <div className="flex justify-between text-sm"><span style={{ opacity: 0.6 }}>ကျသင့်ငွေ</span><span className="font-mono font-black" style={{ color: 'var(--ink)' }}>{payEnr.total.toLocaleString()} MMK</span></div>
-                {payEnr.paidAmount > 0 && (<div className="flex justify-between text-sm"><span style={{ opacity: 0.6 }}>ပေးပြီး</span><span className="font-mono text-emerald-600">+{payEnr.paidAmount.toLocaleString()} MMK</span></div>)}
-                <div className="flex justify-between text-sm font-black border-t pt-2" style={{ borderColor: 'var(--line)' }}><span>ကျန်ရှိသော</span><span className="font-mono text-red-500">{Math.max(0, payEnr.total - payEnr.paidAmount).toLocaleString()} MMK</span></div>
+                <div className="flex justify-between text-sm"><span style={{ opacity: 0.6 }}>ကျသင့်ငွေ</span><span className="font-mono font-black" style={{ color: 'var(--ink)' }}>{payEnr.total.toLocaleString()} Ks</span></div>
+                {payEnr.paidAmount > 0 && (<div className="flex justify-between text-sm"><span style={{ opacity: 0.6 }}>ပေးပြီး</span><span className="font-mono text-emerald-600">+{payEnr.paidAmount.toLocaleString()} Ks</span></div>)}
+                <div className="flex justify-between text-sm font-black border-t pt-2" style={{ borderColor: 'var(--line)' }}><span>ကျန်ရှိသော</span><span className="font-mono text-red-500">{Math.max(0, payEnr.total - payEnr.paidAmount).toLocaleString()} Ks</span></div>
               </div>
             </div>
             <div>
-              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (MMK)</label>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (Ks)</label>
               <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0" autoFocus
                 className="w-full rounded-xl py-4 px-4 font-mono font-black text-xl focus:outline-none" style={inpStyle} />
             </div>
@@ -756,7 +776,7 @@ export default function CoursesPage() {
               <select value={payMethod} onChange={e => setPayMethod(e.target.value as FeePayment['method'])} className={inp} style={inpStyle}>
                 <option value="cash">ငွေသား</option>
                 <option value="kpay">KPay</option>
-                <option value="card">Card</option>
+                <option value="card">ကတ်</option>
               </select>
             </div>
             <div>
@@ -798,15 +818,15 @@ export default function CoursesPage() {
             </div>
             <div>
               <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းပြချက် {calcDiscount(discEnr.total + discEnr.discountAmount, discType, parseFloat(discValue) || 0) > 0 ? '(လိုအပ်)' : ''}</label>
-              <input value={discReason} onChange={e => setDiscReason(e.target.value)} placeholder="ဥပမာ မောင်နှမ" className={inp} style={inpStyle} />
+              <input id="en-edit-disc-reason" value={discReason} onChange={e => setDiscReason(e.target.value)} placeholder={coDiscOther ? 'အခြား အကြောင်းပြချက် ရိုက်ထည့်ပါ' : 'ဥပမာ မောင်နှမ'} className={inp} style={inpStyle} />
               <div className="flex gap-2 mt-2 flex-wrap">
                 {DISCOUNT_CHIPS.map(chip => (
-                  <button key={chip} type="button" onClick={() => setDiscReason(chip)}
+                  <button key={chip} type="button" onClick={() => { if (chip === 'အခြား') { setDiscReason(''); setCoDiscOther(true); setTimeout(() => { document.getElementById('en-edit-disc-reason')?.focus(); }, 0); } else if (!discReason.trim()) { setDiscReason(chip); } }}
                     className="px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>{chip}</button>
                 ))}
               </div>
             </div>
-            <div className="flex justify-between text-sm font-black border-t pt-3" style={{ borderColor: 'var(--line)' }}><span>ကျသင့်ငွေ အသစ်</span><span className="font-mono" style={{ color: 'var(--ink)' }}>{Math.max(0, (discEnr.total + discEnr.discountAmount) - calcDiscount(discEnr.total + discEnr.discountAmount, discType, parseFloat(discValue) || 0)).toLocaleString()} MMK</span></div>
+            <div className="flex justify-between text-sm font-black border-t pt-3" style={{ borderColor: 'var(--line)' }}><span>ကျသင့်ငွေ အသစ်</span><span className="font-mono" style={{ color: 'var(--ink)' }}>{Math.max(0, (discEnr.total + discEnr.discountAmount) - calcDiscount(discEnr.total + discEnr.discountAmount, discType, parseFloat(discValue) || 0)).toLocaleString()} Ks</span></div>
             <div className="flex gap-3">
               <button onClick={() => setDiscEnr(null)} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
               <button onClick={submitDiscount} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>သိမ်းမည်</button>
@@ -820,17 +840,17 @@ export default function CoursesPage() {
           <div className="absolute inset-0 bg-black/50" onClick={() => setCancelEnr(null)} />
           <div className="relative w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4 border" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
             <div className="flex justify-between items-center">
-              <h2 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>အပ်နှံမှု ပယ်ဖျက်မည်</h2>
+              <h2 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>အပ်နှံမှု ပယ်ဖျက်ကြောင်း မှတ်မည်</h2>
               <button onClick={() => setCancelEnr(null)} className="p-1.5 rounded-full hover:opacity-70"><X size={20} style={{ color: 'var(--ink)' }} /></button>
             </div>
-            <p className="text-xs font-bold opacity-60">{cancelEnr.name} · {cancelEnr.courseName} · {cancelEnr.batchName} — ပယ်ဖျက်ထားသော အပ်နှံမှုသည် စာရင်းတွင် ကျန်နေပြီး၊ နေရာဦးရေ ပြန်လွတ်ပါမည်။ ပေးပြီးငွေကို အလိုအလျောက် ပြန်အမ်းခြင်း မလုပ်ပါ။</p>
+            <p className="text-xs font-bold opacity-60">{cancelEnr.name} · {cancelEnr.courseName} · {cancelEnr.batchName} — ပယ်ဖျက်ထားသော အပ်နှံမှုသည် စာရင်းတွင် ကျန်နေပြီး၊ နေရာဦးရေ ပြန်လွတ်ပါမည်။ ပေးပြီးငွေကို အလိုအလျောက် ပြန်အမ်းခြင်း မလုပ်ပါ။ ပေးပြီးသား ငွေသားသည် Cash Session တွင် ရေတွက်ပြီး ဖြစ်နေမည် — အမှန်တကယ် ပြန်အမ်းရန် Cash စာမျက်နှာတွင် လက်ဖြင့် ငွေထွက်မှတ်ပါ။</p>
             <div>
               <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပယ်ဖျက်ရသည့် အကြောင်းပြချက် *</label>
               <input value={cancelReason} onChange={e => setCancelReason(e.target.value)} placeholder="ဥပမာ သင်တန်း မတက်တော့ပါ" className={inp} style={inpStyle} />
             </div>
             <div className="flex gap-3">
               <button onClick={() => setCancelEnr(null)} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
-              <button onClick={submitCancel} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs text-white" style={{ background: '#DC2626' }}>ပယ်ဖျက်မည်</button>
+              <button onClick={submitCancel} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs text-white" style={{ background: '#DC2626' }}>ပယ်ဖျက်ကြောင်း မှတ်မည်</button>
             </div>
           </div>
         </div>

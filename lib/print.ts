@@ -334,6 +334,10 @@ export interface ReceiptArgs {
   createdAt?: number;
   isReprint?: boolean;
   creditRemaining?: number;
+  // v3.2 (DQ-5): cash tendered and change given, printed when set.
+  tenderedAmount?: number;
+  changeAmount?: number;
+  saleRef?: string;
 }
 
 export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): PrintDoc {
@@ -347,6 +351,9 @@ export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): Print
   ];
   if (args.customerName) {
     doc.metaLines.push({ label: 'ဝယ်သူ:', value: args.customerName });
+  }
+  if (args.saleRef) {
+    doc.metaLines.push({ label: 'အရောင်းနံပါတ်:', value: args.saleRef });
   }
   if (args.tableName || args.orderType) {
     doc.metaLines.push({
@@ -372,6 +379,12 @@ export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): Print
     doc.totalLines.push({ label: 'မှတ်ကြေး:', value: '-' + (args.pointsRedeemed * redeemValue).toLocaleString() + ' MMK' });
   }
   doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: args.total.toLocaleString() + ' MMK', bold: true, breakBefore: true });
+  if (typeof args.tenderedAmount === 'number') {
+    doc.totalLines.push({ label: 'ရငွေ:', value: args.tenderedAmount.toLocaleString() + ' MMK' });
+    if (typeof args.changeAmount === 'number') {
+      doc.totalLines.push({ label: 'ပြန်အမ်းငွေ:', value: args.changeAmount.toLocaleString() + ' MMK' });
+    }
+  }
   doc.postTotals = [
     { label: 'ငွေပေး:', value: typeof args.creditRemaining === 'number' ? 'အကြွေး' : paymentLabel(args.paymentMethod, settings, args.kpayPhone) },
   ];
@@ -482,6 +495,7 @@ export interface EodTotals {
   total: number;
   txCount: number;
   avgTx: number;
+  creditsTotal: number;
   pointsGiven: number;
   staffMap: Record<string, { count: number; total: number }>;
   topItems: Array<[string, number]>;
@@ -509,6 +523,7 @@ export function buildEodDoc(date: Date, totals: EodTotals, settings: AppSettings
         { label: 'စုစုပေါင်း:', value: totals.total.toLocaleString() + ' MMK', bold: true },
         { label: 'အရောင်းကြိမ်:', value: totals.txCount + ' ကြိမ်' },
         { label: 'ပျမ်းမျှ:', value: totals.avgTx.toLocaleString() + ' MMK' },
+        { label: 'အကြွေးရောင်း:', value: (totals.creditsTotal ?? 0).toLocaleString() + ' MMK' },
       ],
     },
     { rows: staffRows },
@@ -588,6 +603,12 @@ export function buildCashDoc(session: CashSessionLike, stats: CashStats, closing
       text: (diff >= 0 ? '+' : '') + diff.toLocaleString() + ' Ks',
       big: true,
       color: diff >= 0 ? 'green' : 'red',
+    });
+    doc.centerLines.push({
+      text: diff === 0 ? 'တိတိကျကျ ကိုက်ညီသည်' : (diff > 0 ? 'ပိုနေသည် ' + diff.toLocaleString() + ' Ks' : 'လိုနေသည် ' + Math.abs(diff).toLocaleString() + ' Ks'),
+    });
+    doc.centerLines.push({
+      text: 'ရေတွက်ထားသော ' + closing.toLocaleString() + ' Ks − ရှိသင့်သော ' + stats.expectedCash.toLocaleString() + ' Ks = ' + (diff >= 0 ? '+' : '') + diff.toLocaleString() + ' Ks',
     });
   }
   doc.footer = '';
@@ -1354,6 +1375,7 @@ export async function printSaleReprint(sale: Sale): Promise<boolean> {
     createdBy: sale.createdBy,
     createdAt: sale.createdAt,
     isReprint: true,
+    saleRef: String(sale.id ?? '').slice(-8) || undefined,
   }, settings);
   return printDocumentOrAlert(doc);
 }
@@ -1379,6 +1401,7 @@ export async function printCreditReprint(credit: Credit): Promise<boolean> {
     createdAt: credit.createdAt,
     isReprint: true,
     creditRemaining: owed,
+    saleRef: String(credit.id ?? '').slice(-8) || undefined,
   }, settings);
   return printDocumentOrAlert(doc);
 }
@@ -1420,7 +1443,7 @@ export function buildRefundDoc(args: RefundArgs, settings: AppSettings): PrintDo
     { label: 'ရောင်းသူ:', value: args.createdBy },
   ];
   if (args.originalSaleRef) {
-    doc.metaLines.push({ label: 'မူရင်းဘောင်ချာ:', value: args.originalSaleRef });
+    doc.metaLines.push({ label: 'မူရင်းပြေစာ:', value: args.originalSaleRef });
   }
   if (args.customerName) {
     doc.metaLines.push({ label: 'ဝယ်သူ:', value: args.customerName });
@@ -1523,7 +1546,7 @@ export function buildVarianceDoc(take: StockTake, lines: StockTakeLine[], settin
   }
   doc.centerLines = [
     { text: 'ကွာခြားမှုမရှိ ' + zeroCount + ' လိုင်း', breakBefore: true },
-    { text: 'မရေရသေး ' + uncountedCount + ' လိုင်း — ကွာခြားမှု ၀ အဖြစ် မှတ်' },
+    { text: 'မရေရသေး ' + uncountedCount + ' လိုင်း (ရေတွက်မပြီးပါ — ကွာခြားမှု ၀ အဖြစ် မှတ်ထားသည်)' },
   ];
   doc.footer = '';
   return doc;

@@ -42,8 +42,8 @@ export default function ReturnsPage() {
 
   // Line identity (v2.1 §C.2): plain lines keep lineKey == productId,
   // so pre-2.1 records stay valid; modified lines use the stored lineKey.
-  const lineKeyOf = (item: SaleItem): string => item.lineKey ?? item.productId;
-  const methodLabel = (m: string) => m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'Card';
+  const lineKeyOf = (item: SaleItem): string => String(item.lineKey ?? item.productId);
+  const methodLabel = (m: string) => m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'ကတ်';
 
   const recentSales = useLiveQuery(() =>
     db.sales.where('createdAt').aboveOrEqual(Date.now() - 30 * 24 * 60 * 60 * 1000).reverse().toArray()
@@ -60,6 +60,9 @@ export default function ReturnsPage() {
     return sales.filter(sale =>
       String(sale.id ?? '').toLowerCase().includes(s) ||
       sale.createdBy?.toLowerCase().includes(s) ||
+      (sale.customerName ?? '').toLowerCase().includes(s) ||
+      sale.total.toLocaleString().includes(s) ||
+      String(sale.total).includes(s) ||
       sale.items.some(i => i.name.toLowerCase().includes(s))
     );
   }, [recentSales, search]);
@@ -67,13 +70,13 @@ export default function ReturnsPage() {
   const openReturn = (sale: Sale) => {
     setSelectedSale(sale);
     const defaults: Record<string, number> = {};
-    sale.items.forEach(i => { defaults[lineKeyOf(i)] = Math.max(0, i.quantity - ((sale.returnedItems ?? {})[lineKeyOf(i)] || 0)); });
+    sale.items.forEach(i => { defaults[lineKeyOf(i)] = 0; });
     setReturnItems(defaults);
     setReturnReason('');
     setRefundMethod(sale.paymentMethod);
     setLastRefund(null);
     setDone(false);
-    setRefundAmount(sale.total);
+    setRefundAmount(0);
   };
 
   const closeModal = () => {
@@ -88,7 +91,7 @@ export default function ReturnsPage() {
 
   // All lines stock-exempt (v2.7 section 8): the restock toggle
   // is meaningless and hidden with a note instead.
-  const allStockExempt = selectedSale ? selectedSale.items.every(i => i.productId.startsWith('svc_') || (i.recipeSnapshot ?? []).length > 0 || allProducts?.find(p => p.id === (i.isBatch ? i.productId.replace('_batch', '') : i.productId))?.isService === true) : false;
+  const allStockExempt = selectedSale ? selectedSale.items.every(i => String(i.productId ?? '').startsWith('svc_') || (i.recipeSnapshot ?? []).length > 0 || allProducts?.find(p => String(p.id) === String(i.isBatch ? String(i.productId).replace('_batch', '') : i.productId))?.isService === true) : false;
 
   const calcRefund = (items: Record<string, number>) => {
     if (!selectedSale) return 0;
@@ -107,7 +110,7 @@ export default function ReturnsPage() {
     // are silently floored when Units is OFF. Service lines ALWAYS
     // use roundQty, keyed off the LINE itself (the svc_ lookup
     // returns undefined) — the Units module is irrelevant here.
-    const isServiceLine = (original?.productId ?? '').startsWith('svc_') || original?.area != null || allProducts?.find(p => p.id === (original?.isBatch ? original.productId.replace('_batch', '') : original?.productId))?.isService === true;
+    const isServiceLine = String(original?.productId ?? '').startsWith('svc_') || original?.area != null || allProducts?.find(p => String(p.id) === String(original?.isBatch ? String(original.productId).replace('_batch', '') : original?.productId))?.isService === true;
     const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, isServiceLine ? roundQty(qty) : (modules.units ? roundQty(qty) : Math.floor(qty)))) };
     setReturnItems(next);
     setRefundAmount(calcRefund(next));
@@ -121,13 +124,13 @@ export default function ReturnsPage() {
   const handleDeleteSale = async (sale: Sale) => {
     const returned = sale.returnedItems ?? {};
     const hasPriorReturns = Object.values(returned).some(q => q > 0);
-    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်။ Return တွင် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ။${hasPriorReturns ? '\nယခင် Return များ မှတ်တမ်းအတိုင်း ကျန်ပြီး၊ မပြန်ရသေးသော အစိတ်အပိုင်းကိုသာ ပြန်နုတ်ပါမည်။' : ''}`)) return;
+    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} Ks — Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်။ Return တွင် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ။${hasPriorReturns ? '\nယခင် Return များ မှတ်တမ်းအတိုင်း ကျန်ပြီး၊ မပြန်ရသေးသော အစိတ်အပိုင်းကိုသာ ပြန်နုတ်ပါမည်။' : '' }`)) return;
     const remainingItems = sale.items.map(i => ({ ...i, quantity: Math.max(0, roundQty(i.quantity - (returned[lineKeyOf(i)] || 0))) })).filter(i => i.quantity > 0);
     // Delete restores BOTH own stock and recipe ingredients (§B.8
     // asymmetry: a partial return does NOT restore ingredients).
     // Lines with a recipeSnapshot expand the snapshot; lines without
     // one (pre-2.1 sales) take the own-stock path.
-    const needs = expandDeductions(remainingItems, (id: string) => allProducts?.find((p: Product) => p.id === id));
+    const needs = expandDeductions(remainingItems, (id: string) => allProducts?.find((p: Product) => String(p.id) === String(id)));
     for (const need of needs) {
       const p = await db.products.get(need.productId);
       if (p && !p.isService) { await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(need.productId, need.amount, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
@@ -165,6 +168,7 @@ export default function ReturnsPage() {
     if (!selectedSale?.id) return;
     const reason = returnReason.trim();
     if (!reason) return alert('အကြောင်းရင်း ဖြည့်ပါ');
+    if (reason === 'အခြား') return alert('အခြား အကြောင်းရင်းကို အသေးစိတ် ရေးပါ');
     // Cap each line at the not-yet-returned quantity, keyed by lineKey.
     const cappedReturnItems: Record<string, number> = {};
     selectedSale.items.forEach(i => {
@@ -214,16 +218,17 @@ export default function ReturnsPage() {
           // recipeSnapshot are skipped entirely; only own-stock lines
           // restock, with the §G.2 conversion factor and roundQty.
           for (const item of freshItems) {
-            if (item.productId.startsWith('svc_')) continue;
+            if (String(item.productId ?? '').startsWith('svc_')) continue;
             if ((item.recipeSnapshot ?? []).length > 0) continue;
-            const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-            const p = await db.products.get(realProductId);
+            const realProductId = item.isBatch ? String(item.productId).replace('_batch', '') : String(item.productId);
+            const numericId = Number(realProductId);
+            const p = await db.products.get(Number.isFinite(numericId) ? numericId : realProductId);
             if (!p || p.isService) continue;
             const factor = item.isBatch
               ? (item.batchSize ?? 1)
               : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
-            await db.products.update(realProductId, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
-            stockDeltas.push({ productId: realProductId, delta: item.quantity * factor, baseStock: p.stock });
+            await db.products.update(p.id!, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
+            stockDeltas.push({ productId: String(p.id!), delta: item.quantity * factor, baseStock: p.stock });
           }
         }
         let pointsToDeduct = 0;
@@ -246,7 +251,7 @@ export default function ReturnsPage() {
     } catch (e) {
       if (e instanceof Error && e.message === 'ALREADY_RETURNED') { alert('ဤပစ္စည်းများ ပြန်ပေးပြီးဖြစ်သည်'); return; }
       if (e instanceof Error && e.message === 'SALE_GONE') { alert('ဘောင်ချာ မတွေ့ပါ'); return; }
-      alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+      alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ဘောင်ချာ မမှတ်မိသေးပါ၊ ထပ်ကြိုးစားပါ');
       return;
     }
     for (const d of stockDeltas) {
@@ -265,6 +270,7 @@ export default function ReturnsPage() {
     const amount = parseFloat(standaloneAmount) || 0;
     if (amount <= 0) return alert('ပမာဏ ဖြည့်ပါ');
     if (!standaloneReason.trim()) return alert('အကြောင်းရင်း ဖြည့်ပါ');
+    if (standaloneReason.trim() === 'အခြား') return alert('အခြား အကြောင်းရင်းကို အသေးစိတ် ရေးပါ');
     const sessionId = await getActiveCashSessionId();
     await db.cashMovements.add({
       sessionId,
@@ -284,23 +290,32 @@ export default function ReturnsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display italic text-3xl md:text-4xl mb-1" style={{ color: 'var(--ink)' }}>Return / Refund</h1>
-        <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>ပစ္စည်းပြန်လာမှု မှတ်တမ်း</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display italic text-3xl md:text-4xl mb-1" style={{ color: 'var(--ink)' }}>ပြန်အမ်းခြင်း</h1>
+          <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>ပစ္စည်းပြန်လာမှု မှတ်တမ်း</p>
+        </div>
+        {canDeleteSales && (
+          <button onClick={() => setShowStandalone(true)}
+            className="px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-widest border shrink-0"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+            ဘောင်ချာမပါဘဲ ပြန်အမ်းမည်
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div className="p-5 rounded-2xl border shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
-          <div className="text-[9px] font-black uppercase tracking-widest mb-2" style={{ color: 'var(--ink-light)' }}>ဤလ Return</div>
+          <div className="text-[9px] font-black uppercase tracking-widest mb-2" style={{ color: 'var(--ink-light)' }}>စုစုပေါင်း Return</div>
           <div className="font-mono font-black text-2xl" style={{ color: 'var(--ink)' }}>{allReturns?.length || 0}</div>
           <div className="text-[9px] font-bold mt-0.5" style={{ color: 'var(--ink-light)' }}>ကြိမ်</div>
         </div>
         <div className="p-5 rounded-2xl border border-red-100 shadow-sm" style={{ background: 'var(--card)' }}>
-          <div className="text-[9px] font-black uppercase tracking-widest text-red-400 mb-2">Return ပမာဏ</div>
+          <div className="text-[9px] font-black uppercase tracking-widest text-red-400 mb-2">Return ပမာဏ (စုစုပေါင်း)</div>
           <div className="font-mono font-black text-2xl text-red-600">
             {Math.abs(allReturns?.reduce((s, r) => s + r.total, 0) || 0).toLocaleString()}
           </div>
-          <div className="text-[9px] font-bold mt-0.5" style={{ color: 'var(--ink-light)' }}>MMK</div>
+          <div className="text-[9px] font-bold mt-0.5" style={{ color: 'var(--ink-light)' }}>Ks</div>
         </div>
       </div>
 
@@ -318,7 +333,7 @@ export default function ReturnsPage() {
 
         <div className="space-y-2 max-h-[50vh] overflow-y-auto">
           {filteredSales.length === 0 && (
-            <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဘောင်ချာ မတွေ့ပါ</div>
+            <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search ? '၃၀ ရက်အတွင်း ပြေစာ မတွေ့ပါ — ရက် ၃၀ ကျော်သော ပြေစာများကို Return လုပ်၍မရပါ' : 'ဘောင်ချာ မတွေ့ပါ'}</div>
           )}
           {filteredSales.map(sale => (
             <div key={sale.id} className="rounded-2xl border p-4 flex items-center gap-3 shadow-sm group"
@@ -342,7 +357,7 @@ export default function ReturnsPage() {
               </div>
               <div className="text-right shrink-0">
                 <div className="font-mono font-black text-sm mb-1.5" style={{ color: 'var(--ink)' }}>
-                  {sale.total.toLocaleString()} MMK
+                  {sale.total.toLocaleString()} Ks
                 </div>
                 <div className="flex gap-1.5 justify-end">
                   <button onClick={() => openReturn(sale)}
@@ -352,9 +367,9 @@ export default function ReturnsPage() {
                   </button>
                   {canDeleteSales && (
                   <button onClick={() => handleDeleteSale(sale)}
-                    className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all"
+                    className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 opacity-40 transition-all flex items-center gap-1"
                     title="မှားရောင်းမိ — လုံးဝဖျက်မည်။ Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်">
-                    <Trash2 size={14} />
+                    <Trash2 size={14} /><span className="text-[9px] font-black">ဖျက်</span>
                   </button>
                   )}
                 </div>
@@ -365,15 +380,7 @@ export default function ReturnsPage() {
       </div>
 
       {/* Standalone refund + return history (v2.7 sections 6–7) */}
-      {canDeleteSales && (
-        <div className="flex justify-end mb-3">
-          <button onClick={() => setShowStandalone(true)}
-            className="px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-widest border"
-            style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
-            ဘောင်ချာမပါဘဲ ပြန်အမ်းမည်
-          </button>
-        </div>
-      )}
+      {/* Standalone refund button moved to the header row (F109) */}
       {standaloneRefunds.length > 0 && (
         <div className="mb-6">
           <h3 className="text-xs font-black uppercase tracking-widest opacity-50 mb-2">ဘောင်ချာမပါ ပြန်အမ်းမှုများ</h3>
@@ -381,7 +388,7 @@ export default function ReturnsPage() {
             {standaloneRefunds.map(m => (
               <div key={m.id} className="rounded-xl border p-3 flex items-center justify-between gap-3" style={{ borderColor: 'var(--line)' }}>
                 <div className="min-w-0">
-                  <div className="text-sm font-black">-{m.amount.toLocaleString()} MMK · {methodLabel(m.method)}</div>
+                  <div className="text-sm font-black">-{m.amount.toLocaleString()} Ks · {methodLabel(m.method)}</div>
                   <div className="text-[10px] opacity-60 truncate">{m.reason}{m.customerName ? ' · ' + m.customerName : ''}</div>
                 </div>
                 <button onClick={() => printRefundDocument({ items: [], refundTotal: m.amount, refundMethod: m.method, reason: m.reason ?? '', customerName: m.customerName, createdBy: m.createdBy, createdAt: m.createdAt, isReprint: true })}
@@ -400,7 +407,7 @@ export default function ReturnsPage() {
             {(allReturns || []).filter(s => s.isReturn).map(s => (
               <div key={s.id} className="rounded-xl border p-3 flex items-center justify-between gap-3" style={{ borderColor: 'var(--line)' }}>
                 <div className="min-w-0">
-                  <div className="text-sm font-black">-{Math.abs(s.total).toLocaleString()} MMK · {methodLabel(s.paymentMethod)}</div>
+                  <div className="text-sm font-black">-{Math.abs(s.total).toLocaleString()} Ks · {methodLabel(s.paymentMethod)}</div>
                   <div className="text-[10px] opacity-60 truncate">{s.returnReason || ''}</div>
                 </div>
                 <button onClick={() => printRefundDocument({ items: s.items, refundTotal: Math.abs(s.total), refundMethod: s.refundMethod || s.paymentMethod, originalMethod: s.originalPaymentMethod, originalSaleRef: s.originalSaleId ? String(s.originalSaleId).slice(-8) : undefined, reason: s.returnReason || '', customerName: s.customerName, createdBy: s.createdBy, createdAt: s.createdAt, isReprint: true })}
@@ -429,12 +436,13 @@ export default function ReturnsPage() {
 
                 <div className="rounded-2xl p-4 mb-4 space-y-3" style={{ background: 'var(--card2)' }}>
                   <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>ပြန်ပေးမည့် ပစ္စည်းများ</div>
+                  <button onClick={() => { const all: Record<string, number> = {}; selectedSale.items.forEach(i => { const k = lineKeyOf(i); all[k] = Math.max(0, i.quantity - ((selectedSale.returnedItems ?? {})[k] || 0)); }); setReturnItems(all); setRefundAmount(calcRefund(all)); }} className="px-3 py-1.5 rounded-lg text-[10px] font-black border mb-2" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>အားလုံး ပြန်ပေးမည်</button>
                   {selectedSale.items.map(item => {
                     const key = lineKeyOf(item);
                     const already = (selectedSale.returnedItems ?? {})[key] || 0;
                     const remaining = Math.max(0, item.quantity - already);
-                    const product = allProducts?.find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
-                    const isDecimalLine = (!item.isBatch && !item.area && (item.productId.startsWith('svc_') || !!product?.isService)) || (modules.units && !item.isBatch && !item.area && !!product?.allowDecimal);
+                    const product = allProducts?.find(p => String(p.id) === String(item.isBatch ? String(item.productId).replace('_batch', '') : item.productId));
+                    const isDecimalLine = (!item.isBatch && !item.area && (String(item.productId ?? '').startsWith('svc_') || !!product?.isService)) || (modules.units && !item.isBatch && !item.area && !!product?.allowDecimal);
                     const step = isDecimalLine ? 0.5 : 1;
                     return (
                     <div key={key} className="flex items-center justify-between gap-3">
@@ -447,7 +455,18 @@ export default function ReturnsPage() {
                           <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{item.area.widthFt} ft × {item.area.lengthFt} ft = {item.area.sqFt} sq ft @ {item.area.ratePerSqFt}/sq ft</div>
                         )}
                         <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{item.price.toLocaleString()} × {formatQty(item.quantity)}{already > 0 ? ' · ပြန်ပြီး ' + formatQty(already) : ''}</div>
+                        <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>ပြန်အမ်းငွေ: {calcRefund({ [key]: returnItems[key] || 0 }).toLocaleString()} Ks</div>
                       </div>
+                      {item.area ? (
+                        <div className="flex gap-1">
+                          <button onClick={() => updateReturnQty(key, 1)}
+                            className="px-2 py-1 rounded-lg text-[10px] font-black border"
+                            style={(returnItems[key] || 0) > 0 ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>အားလုံး ပြန်ပေးမည်</button>
+                          <button onClick={() => updateReturnQty(key, 0)}
+                            className="px-2 py-1 rounded-lg text-[10px] font-black border"
+                            style={(returnItems[key] || 0) === 0 ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>မပြန်ပေးပါ</button>
+                        </div>
+                      ) : (
                       <div className="flex items-center gap-1 rounded-xl px-2 py-1 border" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
                         <button onClick={() => updateReturnQty(key, Math.max(0, roundQty((returnItems[key] || 0) - step)))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>−</button>
@@ -461,7 +480,9 @@ export default function ReturnsPage() {
                         )}
                         <button onClick={() => updateReturnQty(key, Math.min(remaining, roundQty((returnItems[key] || 0) + step)))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>+</button>
+                        {isDecimalLine && (<span className="text-[8px] font-bold opacity-50">0.5 စီ</span>)}
                       </div>
+                      )}
                     </div>
                     );
                   })}
@@ -469,7 +490,7 @@ export default function ReturnsPage() {
 
                 <div className="rounded-2xl p-4 mb-4 flex justify-between items-center bg-red-50">
                   <span className="font-display italic text-lg text-red-700">ပြန်အမ်းငွေ</span>
-                  <span className="font-mono text-2xl font-black text-red-700">{refundAmount.toLocaleString()} MMK</span>
+                  <span className="font-mono text-2xl font-black text-red-700">{refundAmount.toLocaleString()} Ks</span>
                 </div>
 
                 <div className="space-y-3 mb-4">
@@ -489,7 +510,7 @@ export default function ReturnsPage() {
                     <label className="text-[9px] font-black uppercase tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း (မဖြစ်မနေ)</label>
                     <div className="flex gap-2 mb-2">
                       {['ပစ္စည်းချို့ယွင်း', 'ဆိုဒ်မကိုက်', 'အခြား'].map(chip => (
-                        <button key={chip} onClick={() => setReturnReason(chip)}
+                        <button key={chip} onClick={() => { if (chip === 'အခြား') { setReturnReason(''); } else if (!returnReason.trim()) { setReturnReason(chip); } if (chip === 'ပစ္စည်းချို့ယွင်း') setRestockItems(false); }}
                           className="flex-1 py-2 rounded-lg text-xs font-black border"
                           style={returnReason === chip ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
                           {chip}
@@ -521,6 +542,9 @@ export default function ReturnsPage() {
                     </button>
                   </div>
                   )}
+                  {returnReason === 'ပစ္စည်းချို့ယွင်း' && (
+                    <div className="text-[9px] font-bold text-amber-700 mt-1">ပစ္စည်းချို့ယွင်းပါက Stock ပြန်မထည့်ပါ</div>
+                  )}
                 </div>
 
                 <div className="flex gap-2 items-start p-3 rounded-xl bg-amber-50 border border-amber-100 mb-4 text-xs text-amber-700 font-bold">
@@ -541,6 +565,9 @@ export default function ReturnsPage() {
                     Return မှတ်မည်
                   </button>
                 </div>
+                {!canDeleteSales && (
+                  <div className="text-[10px] font-bold mt-2" style={{ color: 'var(--ink-light)' }}>Return လုပ်ရန် ခွင့်ပြုချက် (delete_sales) လိုအပ်ပါသည် — Admin ကို ဆက်သွယ်ပါ</div>
+                )}
               </>
             ) : (
               <div className="text-center py-8 space-y-4">
@@ -548,7 +575,8 @@ export default function ReturnsPage() {
                   <CheckCircle size={32} className="text-emerald-600" />
                 </div>
                 <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>Return မှတ်ပြီးပါပြီ</h2>
-                <p className="text-sm" style={{ color: 'var(--ink2)' }}>{refundAmount.toLocaleString()} MMK ပြန်အမ်းမည်</p>
+                <p className="text-sm" style={{ color: 'var(--ink2)' }}>{refundAmount.toLocaleString()} Ks ပြန်အမ်းမည်</p>
+                <p className="text-xs font-bold" style={{ color: 'var(--ink2)' }}>{refundAmount.toLocaleString()} Ks · {methodLabel(lastRefund?.method ?? refundMethod)} · {lastRefund?.reason ?? returnReason}</p>
                 {lastRefund && (
                   <button onClick={() => printRefundDocument({ items: lastRefund.items, refundTotal: lastRefund.amount, refundMethod: lastRefund.method, originalMethod: lastRefund.originalMethod, originalSaleRef: lastRefund.originalSaleRef, reason: lastRefund.reason, customerName: selectedSale?.customerName, createdBy: session?.username ?? 'unknown', pointsReversed: lastRefund.pointsReversed })}
                     className="px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest"
@@ -578,7 +606,7 @@ export default function ReturnsPage() {
             </div>
             <div className="text-[10px] font-bold opacity-50">ရောင်းအား/Stock/အမှတ် ပြောင်းလဲမှု မရှိပါ။ Cash စာရင်းသာ မှတ်တမ်းတင်ပါသည်။</div>
             <div>
-              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (MMK)</label>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (Ks)</label>
               <input type="number" min="1" inputMode="decimal" value={standaloneAmount} onChange={e => setStandaloneAmount(e.target.value)}
                 className="w-full rounded-xl py-3 px-4 font-mono font-black text-xl focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
             </div>
@@ -597,7 +625,7 @@ export default function ReturnsPage() {
               <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း (မဖြစ်မနေ)</label>
               <div className="flex gap-2 mb-2">
                 {['ပစ္စည်းချို့ယွင်း', 'ဆိုဒ်မကိုက်', 'အခြား'].map(chip => (
-                  <button key={chip} onClick={() => setStandaloneReason(chip)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                  <button key={chip} onClick={() => { if (chip === 'အခြား') { setStandaloneReason(''); } else if (!standaloneReason.trim()) { setStandaloneReason(chip); } }} className="flex-1 py-2 rounded-lg text-xs font-black border"
                     style={standaloneReason === chip ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
                     {chip}
                   </button>

@@ -36,7 +36,7 @@ interface ItemProbe {
 }
 
 const itemIsService = (it: ItemProbe): boolean =>
-  (it.productId ?? '').startsWith('svc_');
+  String(it.productId ?? '').startsWith('svc_');
 
 const itemHasRecipe = (it: ItemProbe): boolean =>
   (it.recipeSnapshot ?? []).length > 0 || (it.modifiers ?? []).length > 0;

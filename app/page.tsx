@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { db } from '@/lib/db';
 import { formatQty, formatLevels } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
@@ -90,14 +90,13 @@ export default function Dashboard() {
 
   const totalAlerts = stockAlerts.critical.length + stockAlerts.low.length + stockAlerts.outOfStock.length;
   // Dead stock — last sale date per product
-  const salesAll = useLiveQuery(() => db.sales.toArray());
   const deadStock = useMemo(() => {
     const prods = products || [];
     const now = Date.now();
     return {
-      d60:  prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => i.productId === p.id)) && differenceInDays(now, p.updatedAt) >= 60),
-      d120: prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => i.productId === p.id)) && differenceInDays(now, p.updatedAt) >= 120),
-      d240: prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => i.productId === p.id)) && differenceInDays(now, p.updatedAt) >= 240),
+      d60:  prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => String(i.productId) === String(p.id))) && differenceInDays(now, p.updatedAt) >= 60),
+      d120: prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => String(i.productId) === String(p.id))) && differenceInDays(now, p.updatedAt) >= 120),
+      d240: prods.filter(p => p.stock > 0 && !recentSales?.some(s => s.items.some(i => String(i.productId) === String(p.id))) && differenceInDays(now, p.updatedAt) >= 240),
     };
   }, [products, recentSales]);
 
@@ -123,6 +122,14 @@ export default function Dashboard() {
 
   const settings = useLiveQuery(() => db.settings.toCollection().first());
   const modules = settings?.modules ?? DEFAULT_MODULES;
+  const [guideCardDismissed, setGuideCardDismissed] = useState(() => { try { return localStorage.getItem('st-pos:guide-card-dismissed') === '1'; } catch { return false; } });
+  useEffect(() => {
+    if ((products?.length ?? 0) > 0) {
+      try { localStorage.removeItem('st-pos:guide-card-dismissed'); } catch { /* private mode */ }
+      setGuideCardDismissed(false);
+    }
+  }, [products?.length]);
+  const dismissGuideCard = () => { try { localStorage.setItem('st-pos:guide-card-dismissed', '1'); } catch { /* private mode */ } setGuideCardDismissed(true); };
 
   // Top sellers (7 days): aggregate the already-loaded 7-day sales
   // with the same return exclusion as last7Days; names from products.
@@ -142,7 +149,7 @@ export default function Dashboard() {
       .map(e => ({
         productId: e.productId,
         qty: e.qty,
-        name: (products || []).find(p => p.id === e.productId)?.name || e.productId || 'ပစ္စည်း',
+        name: (products || []).find(p => String(p.id) === String(e.productId))?.name || e.productId || 'ပစ္စည်း',
       }));
   }, [sales, products]);
 
@@ -150,7 +157,7 @@ export default function Dashboard() {
     {
       name: 'ယနေ့ ရောင်းငွေ',
       value: `${totalRevenue.toLocaleString()}`,
-      unit: 'MMK',
+      unit: 'Ks',
       trend: revTrend !== 0 ? `${revTrend > 0 ? '+' : ''}${revTrend}%` : '—',
       trendUp: revTrend >= 0,
       href: '/analysis',
@@ -166,8 +173,8 @@ export default function Dashboard() {
     {
       name: 'Inventory တန်ဖိုး',
       value: inventoryValue.costValue.toLocaleString(),
-      unit: 'MMK',
-      trend: `+${inventoryValue.unrealizedProfit.toLocaleString()} မြတ်`,
+      unit: 'Ks',
+      trend: `ရောင်းရလျှင် +${inventoryValue.unrealizedProfit.toLocaleString()} မြတ်`,
       trendUp: inventoryValue.unrealizedProfit >= 0,
       href: '/inventory',
     },
@@ -195,10 +202,6 @@ export default function Dashboard() {
           <p className="opacity-40 text-[9px] font-black uppercase tracking-widest text-[#8B6B4F]">
             {format(new Date(), 'EEEE, dd MMMM yyyy')}
           </p>
-        </div>
-        <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest opacity-30" style={{ color: 'var(--ink)' }}>
-          <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          Online
         </div>
       </div>
 
@@ -231,7 +234,7 @@ export default function Dashboard() {
             <Package size={16} style={{ color: 'var(--gold)' }} />
             <h3 className="font-display italic text-lg" style={{ color: 'var(--ink)' }}>
               သတိပေးချက်များ
-              <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black">{[stockAlerts.outOfStock.length > 0, stockAlerts.critical.length > 0, stockAlerts.low.length > 0, pendingCreditTotal > 0, modules.expiry && expiryAlerts.length > 0].filter(Boolean).length}</span>
+              <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black">{totalAlerts}</span>
             </h3>
           </div>
         </div>
@@ -278,7 +281,7 @@ export default function Dashboard() {
               <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
               <div className="flex-1 min-w-0">
                 <span className="text-xs font-black" style={{ color: 'var(--ink)' }}>
-                  ကြွေး ကောက်ရဦးမည် — {(openCredits || []).length} ဦး — {pendingCreditTotal.toLocaleString()} MMK
+                  ကြွေး ကောက်ရဦးမည် — {(openCredits || []).length} ဦး — {pendingCreditTotal.toLocaleString()} Ks
                 </span>
               </div>
               <ChevronRight size={14} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
@@ -324,9 +327,9 @@ export default function Dashboard() {
           </div>
           <div className="grid grid-cols-3 divide-x" style={{ borderColor: 'var(--line)' }}>
             {[
-              { label: '60+ ရက်', count: deadStock.d60.length, items: deadStock.d60, color: 'text-amber-600', bg: 'bg-amber-50' },
-              { label: '120+ ရက်', count: deadStock.d120.length, items: deadStock.d120, color: 'text-orange-600', bg: 'bg-orange-50' },
-              { label: '240+ ရက်', count: deadStock.d240.length, items: deadStock.d240, color: 'text-red-600', bg: 'bg-red-50' },
+              { label: '60+ ရက် (အားလုံး)', count: deadStock.d60.length, items: deadStock.d60, color: 'text-amber-600', bg: 'bg-amber-50' },
+              { label: '120+ ရက် (60+ ထဲမှ)', count: deadStock.d120.length, items: deadStock.d120, color: 'text-orange-600', bg: 'bg-orange-50' },
+              { label: '240+ ရက် (120+ ထဲမှ)', count: deadStock.d240.length, items: deadStock.d240, color: 'text-red-600', bg: 'bg-red-50' },
             ].map(tier => (
               <div key={tier.label} className="p-4">
                 <div className={`text-[9px] font-black uppercase tracking-widest mb-1 ${tier.color}`}>{tier.label}</div>
@@ -369,13 +372,33 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* Getting started (F10/H6) — only while the catalog is empty */}
+      {(products?.length === 0 && !guideCardDismissed) && (
+        <div className="rounded-2xl md:rounded-3xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="font-display italic text-lg" style={{ color: 'var(--ink)' }}>စတင်ရန် — ပထမဆုံး ပစ္စည်း ထည့်ပါ</h3>
+              <button onClick={dismissGuideCard} className="p-1 rounded-full hover:opacity-70 shrink-0" aria-label="ပိတ်မည်" style={{ color: 'var(--ink)' }}>✕</button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/inventory" className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>ပထမဆုံး ပစ္စည်း ထည့်ပါ →</Link>
+              <Link href="/vouchers" className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ပစ္စည်းအဝင် ဘောက်ချာ ထည့်ပါ →</Link>
+              <Link href="/guide" className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>အသုံးပြုပုံ လမ်းညွှန် ဖတ်မည် →</Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="min-w-0 p-5 rounded-2xl md:rounded-3xl border shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+        <Link href="/analysis" className="min-w-0 p-5 rounded-2xl md:rounded-3xl border shadow-sm block" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
           <div className="flex items-center justify-between mb-5">
             <h3 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>ရောင်းအား (၇ ရက်)</h3>
-            <div className="text-[9px] font-black uppercase tracking-widest opacity-30">MMK</div>
+            <div className="text-[9px] font-black uppercase tracking-widest opacity-30">Ks</div>
           </div>
+          {last7Days.every(d => d.sales === 0) ? (
+            <div className="h-52 flex items-center justify-center text-sm font-bold" style={{ color: 'var(--ink2)' }}>ရောင်းချမှု မရှိသေးပါ</div>
+          ) : (
           <div className="h-52">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={last7Days}>
@@ -389,18 +412,22 @@ export default function Dashboard() {
                 <YAxis hide />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
-                  formatter={(v) => [`${Number(v).toLocaleString()} MMK`, 'ရောင်းငွေ']} />
+                  formatter={(v) => [`${Number(v).toLocaleString()} Ks`, 'ရောင်းငွေ']} />
                 <Area type="monotone" dataKey="sales" stroke="var(--gold)" strokeWidth={2.5} fillOpacity={1} fill="url(#colorSales)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </div>
+          )}
+        </Link>
 
-        <div className="min-w-0 p-5 rounded-2xl md:rounded-3xl border shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+        <Link href="/analysis" className="min-w-0 p-5 rounded-2xl md:rounded-3xl border shadow-sm block" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
           <div className="flex items-center justify-between mb-5">
             <h3 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>ကြိမ်ရေ (၇ ရက်)</h3>
             <div className="text-[9px] font-black uppercase tracking-widest opacity-30">ကြိမ်</div>
           </div>
+          {last7Days.every(d => d.count === 0) ? (
+            <div className="h-52 flex items-center justify-center text-sm font-bold" style={{ color: 'var(--ink2)' }}>ရောင်းချမှု မရှိသေးပါ</div>
+          ) : (
           <div className="h-52">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={last7Days}>
@@ -415,7 +442,8 @@ export default function Dashboard() {
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+          )}
+        </Link>
       </div>
 
       {/* Recent Sales */}
@@ -425,7 +453,7 @@ export default function Dashboard() {
             <History size={16} style={{ color: 'var(--gold)' }} />
             <h3 className="font-display italic text-lg" style={{ color: 'var(--ink)' }}>လတ်တလော</h3>
           </div>
-          <Link href="/vouchers" className="text-[9px] font-black uppercase tracking-widest opacity-40 hover:opacity-100 flex items-center gap-1 transition-opacity">
+          <Link href="/analysis" className="text-[9px] font-black uppercase tracking-widest opacity-40 hover:opacity-100 flex items-center gap-1 transition-opacity">
             အားလုံးကြည့် <ChevronRight size={12} />
           </Link>
         </div>
@@ -437,9 +465,9 @@ export default function Dashboard() {
                 <div className="text-[9px] opacity-40 font-black">{format(sale.createdAt, 'HH:mm')} · {sale.createdBy}</div>
               </div>
               <div className="text-right shrink-0">
-                <div className="font-mono font-black text-sm" style={{ color: 'var(--gold)' }}>{sale.total.toLocaleString()} MMK</div>
+                <div className="font-mono font-black text-sm" style={{ color: 'var(--gold)' }}>{sale.total.toLocaleString()} Ks</div>
                 <div className="text-[8px] uppercase font-black opacity-30">
-                  {sale.paymentMethod === 'cash' ? 'ငွေသား' : sale.paymentMethod === 'kpay' ? 'KPay' : 'Card'}
+                  {sale.paymentMethod === 'cash' ? 'ငွေသား' : sale.paymentMethod === 'kpay' ? 'KPay' : 'ကတ်'}
                 </div>
               </div>
             </div>

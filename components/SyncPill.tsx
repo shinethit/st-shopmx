@@ -12,7 +12,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { getSyncState, subscribeSyncState, refreshSyncState, triggerSync, type SyncStateInfo } from '@/lib/sync';
 
 export function SyncPill() {
-  const { shop, shopState } = useAuth();
+  const { shop, shopState, uploadState } = useAuth();
   const [info, setInfo] = useState<SyncStateInfo>(() => getSyncState());
   const [open, setOpen] = useState(false);
   const pending = useLiveQuery(() => db.syncQueue.orderBy('createdAt').toArray());
@@ -23,12 +23,13 @@ export function SyncPill() {
   let label = 'Not signed in';
   let dot = '#9ca3af';
   if (shop) {
-    if (info.status === 'synced') { label = 'Synced'; dot = '#22c55e'; }
-    else if (info.status === 'syncing') { label = info.pendingCount > 0 ? 'Syncing… (' + info.pendingCount + ')' : 'Syncing…'; dot = '#eab308'; }
-    else if (info.status === 'offline') { label = 'Offline' + (info.pendingCount > 0 ? ' — ' + info.pendingCount + ' pending' : ''); dot = '#f97316'; }
-    else if (info.status === 'error') { label = 'Sync error — rules not deployed?'; dot = '#ef4444'; }
-    else if (info.status === 'local-only') { label = 'Local only'; dot = '#9ca3af'; }
-    else { label = 'Synced'; dot = '#22c55e'; }
+    if (uploadState === 'pending' || uploadState === 'later') { label = 'တင်ရန် စောင့်နေသည်'; dot = '#eab308'; }
+    else if (info.status === 'synced') { label = 'ချိတ်ဆက်ထားသည်'; dot = '#22c55e'; }
+    else if (info.status === 'syncing') { label = info.pendingCount > 0 ? 'Sync လုပ်နေသည်… (' + info.pendingCount + ')' : 'Sync လုပ်နေသည်…'; dot = '#eab308'; }
+    else if (info.status === 'offline') { label = 'အင်တာနက်မရှိပါ' + (info.pendingCount > 0 ? ' — ' + info.pendingCount + ' ခု ကျန်' : ''); dot = '#f97316'; }
+    else if (info.status === 'error') { label = 'Sync မှားနေသည် — Settings တွင် စစ်ပါ'; dot = '#ef4444'; }
+    else if (info.status === 'local-only') { label = 'စက်တွင်းသာ'; dot = '#9ca3af'; }
+    else { label = 'ချိတ်ဆက်ထားသည်'; dot = '#22c55e'; }
   }
 
   const entries = pending || [];
@@ -43,11 +44,14 @@ export function SyncPill() {
       {open && (
         <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl p-4 shadow-2xl z-40" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
           <div className="flex items-center justify-between mb-2">
-            <span className="font-black text-xs" style={{ color: 'var(--ink)' }}>Pending uploads</span>
-            <button onClick={() => { triggerSync(); void refreshSyncState(); }} className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)' }}>Sync now</button>
+            <span className="font-black text-xs" style={{ color: 'var(--ink)' }}>ပို့ရန် ကျန်နေသည်</span>
+            <button onClick={() => { triggerSync(); void refreshSyncState(); }} className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)' }}>ယခု Sync လုပ်မည်</button>
           </div>
+          {(uploadState === 'pending' || uploadState === 'later') && (
+            <p className="text-[11px] font-bold leading-relaxed mb-2" style={{ color: '#eab308' }}>Cloud သို့ တင်ရန် စောင့်နေသော ဒေတာ ရှိသည် — Settings တွင် တင်နိုင်သည်။</p>
+          )}
           {entries.length === 0 ? (
-            <p className="text-[11px] font-bold opacity-50" style={{ color: 'var(--ink2)' }}>Nothing pending — all local changes are uploaded.</p>
+            <p className="text-[11px] font-bold opacity-50" style={{ color: 'var(--ink2)' }}>ပို့ရန် ဘာမှ မကျန်ပါ — စက်တွင်း ပြောင်းလဲမှုများ အားလုံး တင်ပြီးပါပြီ။</p>
           ) : (
             <div className="space-y-2 max-h-64 overflow-y-auto">
               {entries.slice(0, 30).map(e => (
@@ -62,7 +66,7 @@ export function SyncPill() {
                   ) : null}
                 </div>
               ))}
-              {entries.length > 30 && <p className="text-[10px] font-bold opacity-50">…and {entries.length - 30} more</p>}
+              {entries.length > 30 && <p className="text-[10px] font-bold opacity-50">နောက် {entries.length - 30} ခု ရှိသေးသည်</p>}
             </div>
           )}
           {info.status === 'error' && (

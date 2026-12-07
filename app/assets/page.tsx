@@ -17,7 +17,7 @@ const CATEGORIES: Record<Asset['category'], string> = {
 };
 const CONDITIONS: Record<Asset['condition'], { label: string; color: string }> = {
   good:    { label: 'ကောင်း',    color: 'text-emerald-600 bg-emerald-50' },
-  fair:    { label: 'သင့်တော်',  color: 'text-amber-600 bg-amber-50' },
+  fair:    { label: 'အသင့်အတင့်',  color: 'text-amber-600 bg-amber-50' },
   poor:    { label: 'ညံ့',       color: 'text-red-500 bg-red-50' },
   retired: { label: 'အသုံးမပြုတော့', color: 'text-gray-400 bg-gray-100' },
 };
@@ -132,7 +132,7 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
         style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
         <div className="flex justify-between items-center mb-5">
           <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>
-            {asset ? 'Asset ပြင်ရန်' : 'Asset အသစ်'}
+            {asset ? 'ဆိုင်ပစ္စည်း ပြင်ရန်' : 'ဆိုင်ပစ္စည်း အသစ်'}
           </h2>
           <button onClick={onClose} className="p-2 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}><X size={20} /></button>
         </div>
@@ -152,6 +152,7 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
           {/* Category */}
           <div>
             <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အမျိုးအစား</label>
+            <p className="text-[10px] font-bold mb-2" style={{ color: 'var(--ink-light)' }}>ဥပမာ — ကိရိယာ: ဝက်အူလှည့်/တူ · စက်ကိရိယာ: ရေခဲသေတ္တာ/မီးဖို · ပရိဘောဂ: စားပွဲ/စင် · ယာဉ်: ဆိုင်ကယ်/ကား။</p>
             <div className="grid grid-cols-3 gap-2">
               {(Object.entries(CATEGORIES) as [Asset['category'], string][]).map(([k, v]) => (
                 <button key={k} type="button" onClick={() => setCategory(k)}
@@ -192,6 +193,8 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
                 style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
             </div>
           </div>
+          <p className="text-[10px] font-bold" style={{ color: 'var(--ink-light)' }}>ထည့်လျှင် တန်ဖိုးက နှစ်အလိုက် ညီမျှစွာ လျော့သွားမည် (ဥပမာ 5 နှစ်ဆို တစ်နှစ်လျှင် 1/5)။ မထည့်လျှင် ဝယ်ဈေးအတိုင်း ရှိနေမည်။ အဟောင်းပစ္စည်းဆို ဝယ်ခဲ့သည့်ရက် ပြန်ပြင်ပါ။ ဈေး မထည့်လျှင် တန်ဖိုး 0 အဖြစ် မှတ်မည်။</p>
+          {price && deprecYears && (<div className="text-xs font-bold" style={{ color: 'var(--ink)' }}>ယနေ့ လက်ရှိတန်ဖိုး: {Math.round(currentValue({ purchasePrice: parseFloat(price) || 0, depreciationYears: parseInt(deprecYears) || undefined, purchaseDate: new Date(purchaseDate).getTime() } as Asset)).toLocaleString()} Ks</div>)}
 
           {/* Condition */}
           <div>
@@ -210,7 +213,7 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
           </div>
 
           {[
-            { label: 'Serial No', value: serial, set: setSerial },
+            { label: 'အမှတ်စဉ် (Serial No)', value: serial, set: setSerial },
             { label: 'ဘယ်ကဝယ်', value: supplier, set: setSupplier },
             { label: 'တည်နေရာ', value: location, set: setLocation },
           ].map(({ label, value, set }) => (
@@ -315,6 +318,7 @@ function RepairModal({ asset, onClose }: { asset: Asset; onClose: () => void }) 
             <input value={repairedBy} onChange={e => setRepairedBy(e.target.value)} placeholder="ဆိုင် / ကိုယ်တိုင်"
               className="w-full rounded-xl p-2.5 text-sm focus:outline-none"
               style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+            <p className="text-[10px] font-bold mt-1" style={{ color: 'var(--ink-light)' }}>ပြုပြင်သူ မဖြည့်လျှင် သင့်အမည် ဖြည့်ပေးမည်။ ပြုပြင်ကုန်ကျသည် ပစ္စည်းတန်ဖိုးကို မပြောင်းပါ။</p>
           </div>
           <button type="submit" className="w-full py-3 rounded-xl font-black text-xs uppercase tracking-widest"
             style={{ background: 'var(--gold)', color: 'var(--ink)' }}>မှတ်တမ်းထည့်မည်</button>
@@ -360,7 +364,7 @@ export default function AssetsPage() {
     const s = search.toLowerCase();
     return (assets || []).filter(a =>
       (filterCat === 'all' || a.category === filterCat) &&
-      (a.name.toLowerCase().includes(s) || (a.location ?? '').toLowerCase().includes(s))
+      (a.name.toLowerCase().includes(s) || (a.location ?? '').toLowerCase().includes(s) || (a.serialNo ?? '').toLowerCase().includes(s) || (a.supplier ?? '').toLowerCase().includes(s))
     );
   }, [assets, search, filterCat]);
 
@@ -368,9 +372,9 @@ export default function AssetsPage() {
   const stats = useMemo(() => {
     const all = assets || [];
     const totalCost = all.reduce((s, a) => s + a.purchasePrice, 0);
-    const totalCurrentValue = all.reduce((s, a) => s + currentValue(a), 0);
+    const totalCurrentValue = all.filter(a => a.condition !== 'retired').reduce((s, a) => s + currentValue(a), 0);
     const totalRepairs = (repairs || []).reduce((s, r) => s + r.cost, 0);
-    const warrantyAlert = all.filter(a => a.warrantyExpiry && differenceInDays(new Date(a.warrantyExpiry), new Date()) <= 30 && differenceInDays(new Date(a.warrantyExpiry), new Date()) >= 0);
+    const warrantyAlert = all.filter(a => a.warrantyExpiry && differenceInDays(new Date(a.warrantyExpiry), new Date()) <= 30);
     return { totalCost, totalCurrentValue, totalRepairs, warrantyAlert, count: all.length };
   }, [assets, repairs]);
 
@@ -380,13 +384,13 @@ export default function AssetsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
         <div>
-          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>Tools & Furniture</h1>
-          <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>ကိရိယာ / ပရိဘောဂ မှတ်တမ်း</p>
+          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>ဆိုင်ပစ္စည်းများ</h1>
+          <p className="text-xs font-bold" style={{ color: 'var(--gold)', opacity: 0.7 }}>ရောင်းရန်မဟုတ်သော ဆိုင်ပစ္စည်းများ (ရေခဲသေတ္တာ၊ စင်၊ ယာဉ်...) မှတ်တမ်း — ရောင်းကုန်များကို ပစ္စည်းစာရင်းတွင် ထည့်ပါ။</p>
         </div>
         <button onClick={() => setModalAsset(undefined)}
           className="flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest shadow-lg"
           style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}>
-          <Plus size={16} /> Asset အသစ်
+          <Plus size={16} /> ဆိုင်ပစ္စည်း အသစ်
         </button>
       </div>
 
@@ -401,7 +405,7 @@ export default function AssetsPage() {
             <div key={a.id} className="flex items-center justify-between px-4 py-2.5 border-b last:border-b-0" style={{ borderColor: 'var(--line)' }}>
               <span className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{a.name}</span>
               <span className="text-xs font-mono font-black text-amber-600">
-                {differenceInDays(new Date(a.warrantyExpiry!), new Date())} ရက် ကျန်</span>
+                {differenceInDays(new Date(a.warrantyExpiry!), new Date()) < 0 ? 'အာမခံ ကုန်သွားပြီ' : differenceInDays(new Date(a.warrantyExpiry!), new Date()) + ' ရက် ကျန်'}</span>
             </div>
           ))}
         </div>
@@ -410,7 +414,7 @@ export default function AssetsPage() {
       {/* Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { label: 'Asset အရေအတွက်', value: stats.count, unit: 'ခု', color: 'var(--gold)' },
+          { label: 'ဆိုင်ပစ္စည်း အရေအတွက်', value: stats.count, unit: 'ခု', color: 'var(--gold)' },
           { label: 'ဝယ်ဈေးစုစုပေါင်း', value: stats.totalCost.toLocaleString(), unit: 'Ks', color: 'var(--ink)' },
           { label: 'လက်ရှိတန်ဖိုး', value: Math.round(stats.totalCurrentValue).toLocaleString(), unit: 'Ks', color: '#16a34a' },
           { label: 'ပြုပြင်ကုန်ကျ', value: stats.totalRepairs.toLocaleString(), unit: 'Ks', color: '#ef4444' },
@@ -427,7 +431,7 @@ export default function AssetsPage() {
       <div className="flex gap-3 flex-wrap">
         <div className="relative flex-1 min-w-48">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2" size={15} style={{ color: 'var(--ink-light)' }} />
-          <input type="text" placeholder="Asset ရှာပါ..." value={search} onChange={e => setSearch(e.target.value)}
+          <input type="text" placeholder="ဆိုင်ပစ္စည်း ရှာပါ..." value={search} onChange={e => setSearch(e.target.value)}
             className="w-full rounded-2xl py-3 pl-11 pr-4 text-sm focus:outline-none"
             style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
         </div>
@@ -480,6 +484,11 @@ export default function AssetsPage() {
                         အာမခံ {warrantyDays}ရက်
                       </span>
                     )}
+                    {warrantyDays !== null && warrantyDays < 0 && (
+                      <span className="text-[9px] font-black px-2 py-0.5 rounded-full text-red-600 bg-red-50">
+                        အာမခံ ကုန်သွားပြီ
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] mt-0.5 font-mono" style={{ color: 'var(--ink-light)' }}>
                     {CATEGORIES[asset.category].slice(3)} {asset.location ? `• ${asset.location}` : ''}
@@ -505,8 +514,8 @@ export default function AssetsPage() {
                     style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
                     <Wrench size={11} /> ပြုပြင်
                   </button>
-                  <button onClick={() => setModalAsset(asset)} className="p-2 rounded-xl hover:opacity-70" style={{ color: 'var(--ink)' }}><Edit2 size={14} /></button>
-                  <button onClick={() => { if (confirm('ဖျက်မည်လား?')) db.assets.delete(asset.id!); }}
+                  <button onClick={() => setModalAsset(asset)} title="ဆိုင်ပစ္စည်း ပြင်ရန်" aria-label="ဆိုင်ပစ္စည်း ပြင်ရန်" className="p-2 rounded-xl hover:opacity-70" style={{ color: 'var(--ink)' }}><Edit2 size={14} /></button>
+                  <button onClick={async () => { if (confirm('"' + asset.name + '" နှင့် ပြုပြင်မှတ်တမ်း ' + reps.length + ' ခု ကို ဖျက်မည်လား? ပြန်မရပါ။')) { await db.transaction('rw', db.assets, db.assetRepairs, async () => { await db.assetRepairs.where('assetId').equals(asset.id!).delete(); await db.assets.delete(asset.id!); }); } }}
                     className="p-2 rounded-xl text-red-400"><Trash2 size={14} /></button>
                   <button onClick={() => setExpanded(isExpanded ? null : asset.id!)}
                     className="p-2 rounded-xl hover:opacity-70" style={{ color: 'var(--ink-light)' }}>
@@ -522,7 +531,7 @@ export default function AssetsPage() {
                     { label: 'ဝယ်ဈေး', value: `${asset.purchasePrice.toLocaleString()} Ks` },
                     { label: 'ဝယ်ရက်', value: format(new Date(asset.purchaseDate), 'dd/MM/yyyy') },
                     { label: 'လက်ရှိတန်ဖိုး', value: `${Math.round(cv).toLocaleString()} Ks` },
-                    ...(asset.serialNo ? [{ label: 'Serial No', value: asset.serialNo }] : []),
+                    ...(asset.serialNo ? [{ label: 'အမှတ်စဉ် (Serial No)', value: asset.serialNo }] : []),
                     ...(asset.supplier ? [{ label: 'ဝယ်သည့်ဆိုင်', value: asset.supplier }] : []),
                     ...(asset.warrantyExpiry ? [{ label: 'အာမခံ', value: format(new Date(asset.warrantyExpiry), 'dd/MM/yyyy') }] : []),
                     ...(asset.depreciationYears ? [{ label: 'သက်တမ်း', value: `${asset.depreciationYears} နှစ်` }] : []),
@@ -545,7 +554,7 @@ export default function AssetsPage() {
           );
         })}
         {filtered.length === 0 && (
-          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>Asset မရှိသေးပါ</div>
+          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဆိုင်ပစ္စည်း မရှိသေးပါ — &quot;ဆိုင်ပစ္စည်း အသစ်&quot; ဖြင့် ရေခဲသေတ္တာ၊ စင်၊ ယာဉ် စသည်တို့ကို ထည့်ပါ။</div>
         )}
       </div>
 

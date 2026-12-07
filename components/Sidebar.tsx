@@ -16,53 +16,54 @@ import { photoSrc } from '@/lib/cloudinary';
 
 const NAV = [
   {
-    section: 'Main',
+    section: 'ပင်မ',
     items: [
       { name_my: 'ပင်မ Dashboard', href: '/', icon: LayoutDashboard, shortcut: null },
       { name_my: 'POS · အရောင်း', href: '/pos', icon: ShoppingCart, shortcut: 'F1' },
+      { name_my: 'ဈေးနှုန်းစာရင်း', href: '/quotations', icon: FileText, shortcut: null, perm: 'pos' },
+      { name_my: 'အသုံးပြုပုံ လမ်းညွှန်', href: '/guide', icon: BookOpen, shortcut: null },
     ],
   },
   {
-    section: 'Inventory',
+    section: 'ပစ္စည်း',
     items: [
       { name_my: 'ပစ္စည်းစာရင်း', href: '/inventory', icon: Package, shortcut: 'F2' },
-      { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null, perm: 'edit_inventory' },
-      { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7', perm: 'pos' },
-      { name_my: 'ဈေးနှုန်းစာရင်း', href: '/quotations', icon: FileText, shortcut: null, perm: 'pos' },
-      { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null, perm: 'edit_inventory' },
+      { name_my: 'ပစ္စည်းအဝင် ဘောက်ချာ', href: '/vouchers', icon: Database, shortcut: null, perm: 'edit_inventory' },
+      { name_my: 'ပြန်အမ်းခြင်း', href: '/returns', icon: RotateCcw, shortcut: 'F7', perm: 'pos' },
+      { name_my: 'ဆိုင်ပစ္စည်းများ', href: '/assets', icon: Hammer, shortcut: null, perm: 'edit_inventory' },
       { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null, perm: 'edit_inventory' },
       { name_my: 'စတော့ကောက်', href: '/stock-takes', icon: ClipboardList, shortcut: null, perm: 'edit_inventory', module: 'stocktake' },
     ],
   },
   {
-    section: 'Finance',
+    section: 'ငွေကြေး',
     items: [
       { name_my: 'Cash Session', href: '/cash', icon: Wallet, shortcut: null, perm: 'view_reports' },
-      { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4', perm: 'manage_credits' },
+      { name_my: 'အကြွေးများ', href: '/credits', icon: BookOpen, shortcut: 'F4', perm: 'manage_credits' },
       { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6', perm: 'manage_expenses' },
       { name_my: 'လခ · ကျောင်းလခ', href: '/fees', icon: BookOpen, shortcut: null, perm: 'manage_credits', module: 'fees' },
     ],
   },
   {
-    section: 'CRM',
+    section: 'ဝယ်သူ',
     items: [
       { name_my: 'ဝယ်သူများ', href: '/customers', icon: Users, shortcut: 'F5', perm: 'pos' },
     ],
   },
   {
-    section: 'School',
+    section: 'ကျောင်း',
     items: [
       { name_my: 'သင်တန်း', href: '/courses', icon: GraduationCap, shortcut: null, perm: 'pos', module: 'courses' },
     ],
   },
   {
-    section: 'Reports',
+    section: 'အစီရင်ခံစာ',
     items: [
       { name_my: 'ခွဲခြမ်းစိတ်ဖြာ', href: '/analysis', icon: BarChart3, shortcut: 'F3' },
     ],
   },
   {
-    section: 'System',
+    section: 'စနစ်',
     items: [
       { name_my: 'ဆက်တင်', href: '/settings', icon: Settings, shortcut: 'F8' },
     ],
@@ -142,10 +143,13 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
       {/* ── Nav ── */}
       <nav className="flex-1 overflow-y-auto px-3 pb-2 mt-1">
-        {NAV.map(group => (
+        {NAV.map(group => {
+          const visibleItems = group.items.filter(item => canSee((item as { perm?: string | null }).perm ?? null) && moduleOn((item as { module?: keyof ShopModules }).module));
+          if (visibleItems.length === 0) return null;
+          return (
           <div key={group.section}>
             <div className="sidebar-section-label">{group.section}</div>
-            {group.items.filter(item => canSee((item as { perm?: string | null }).perm ?? null) && moduleOn((item as { module?: keyof ShopModules }).module)).map(item => {
+            {visibleItems.map(item => {
               const isActive = pathname === item.href;
               return (
                 <Link key={item.href} href={item.href} onClick={onClose}
@@ -157,7 +161,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
               );
             })}
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       {/* ── Footer ── */}
@@ -181,14 +186,16 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
               </div>
             </div>
             <button onClick={switchStaff} title="ဝန်ထမ်းပြောင်းမည်"
-              className="p-1.5 rounded-lg transition-colors hover:bg-white/5 group shrink-0">
+              className="p-1.5 rounded-lg transition-colors hover:bg-white/5 group shrink-0 flex items-center gap-1">
               <Users size={13} className="group-hover:text-amber-300"
                 style={{ color: 'rgba(242,237,216,0.3)' }} />
+              <span className="text-[9px] font-black" style={{ color: 'rgba(242,237,216,0.5)' }}>ဝန်ထမ်းပြောင်း</span>
             </button>
             <button onClick={logout} title="ထွက်မည်"
-              className="p-1.5 rounded-lg transition-colors hover:bg-red-500/10 group shrink-0">
+              className="p-1.5 rounded-lg transition-colors hover:bg-red-500/10 group shrink-0 flex items-center gap-1">
               <LogOut size={13} className="group-hover:text-red-400"
                 style={{ color: 'rgba(242,237,216,0.3)' }} />
+              <span className="text-[9px] font-black" style={{ color: 'rgba(242,237,216,0.5)' }}>ထွက်မည်</span>
             </button>
           </div>
         )}

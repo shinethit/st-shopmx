@@ -468,12 +468,26 @@ export async function applyRemoteBatch(
 // snapshot is deleted ONLY when the initial pull is done, the shop is
 // bound, and the row has no pending outbox entry (an un-uploaded row
 // is never wiped by a snapshot). Settings docs are never deleted.
+// v3.2 (Bug 2): while the shop's first Cloud upload is still pending
+// ('pending' or 'later'), NO snapshot may delete local rows — a
+// stale/empty snapshot arriving before the upload lands would wipe
+// un-uploaded local data. The state is read live from localStorage
+// (the same key use-auth writes: 'st-pos:upload-state:' + shop uid),
+// so 'done' unblocks automatically with no wiring. 'unknown' is NOT
+// blocked: the pending-queue guard below still applies to it.
 export async function applyRemoteRemovals(
   table: string,
   remoteUids: Set<string>,
   canRemove: boolean
 ): Promise<void> {
   if (!canRemove || table === 'settings') return;
+  try {
+    const shopUid = getCurrentShopUid();
+    if (shopUid && typeof localStorage !== 'undefined') {
+      const upState = localStorage.getItem('st-pos:upload-state:' + shopUid);
+      if (upState === 'pending' || upState === 'later') return;
+    }
+  } catch { /* fall through to the pending-queue guard */ }
   try {
     if (table === 'users') {
       const all = await db.users.toArray();

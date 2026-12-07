@@ -354,6 +354,10 @@ export interface Sale {
   orderType?: 'dine-in' | 'takeaway' | 'delivery';
   paymentMethod: 'cash' | 'kpay' | 'card';
   kpayPhone?: string;          // KPay ဖုန်းနံပါတ်
+  // v3.2 (DQ-5): cash tendered by the customer and change given.
+  // Only written for cash sales; the receipt prints them.
+  tenderedAmount?: number;
+  changeAmount?: number;
   createdAt: number;
   synced: number;
   createdBy: string;
@@ -462,6 +466,11 @@ export interface Expense {
   category: string;
   date: number;
   createdAt: number;
+  // v3.2 (DQ-9): how the expense was paid. Rows written before
+  // v3.2 carry no method and are treated as cash everywhere
+  // (the Cash formula gates on (method ?? 'cash') === 'cash'),
+  // so old data never changes meaning.
+  method?: 'cash' | 'kpay' | 'card';
 }
 
 export interface AuthSession {
@@ -485,6 +494,10 @@ export interface Credit {
   status: 'open' | 'partial' | 'paid';
   returnedItems?: Record<string, number>;  // v2.7: credit returns, same lineKey rule as Sale
   dueDate?: number;          // ရေးမင်းနေ့ (optional)
+  // v3.2 (DQ-5): cash part tendered at a partial credit sale
+  // and the change given on that cash part.
+  tenderedAmount?: number;
+  changeAmount?: number;
   createdAt: number;
   createdBy: string;
   synced: number;
@@ -971,6 +984,45 @@ export class PosDatabase extends Dexie {
       stockTakes: '++id, takeNo, status, startedAt, createdAt',
       stockTakeLines: '++id, takeId, productId, createdAt',
     });
+
+    // Version 14 — v3.2 expense payment method (DQ-9). All 31
+    // version-13 store strings are redeclared byte-identical
+    // EXCEPT the expenses index, which gains 'method'. No
+    // upgrade() function: existing expense rows carry no method
+    // and are treated as cash by every reader.
+    this.version(14).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role, staffId',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt, method',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
+      feePlans: '++id, grade, active',
+      students: '++id, studentId, grade, guardianPhone, name',
+      feeBills: '++id, studentId, status, dueDate, createdAt',
+      feePayments: '++id, billId, enrollmentId, createdAt',
+      courses: '++id, name, active',
+      courseBatches: '++id, courseId, startDate, active',
+      enrollments: '++id, batchId, studentId, customerId, status, createdAt',
+      syncQueue: '++id, table, uid, createdAt',
+      cashMovements: '++id, sessionId, type, createdAt',
+      stockLogs: '++id, productId, createdAt',
+      stockTakes: '++id, takeNo, status, startedAt, createdAt',
+      stockTakeLines: '++id, takeId, productId, createdAt',
+    });
   }
 }
 
@@ -986,12 +1038,28 @@ export const db: PosDatabase = new PosDatabase(); // v2.5: sync outbox hooks fol
 // syncHookState.suppressed so remote rows never re-queue.
 export const syncHookState = { suppressed: false };
 export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments', 'stockTakes', 'stockTakeLines'];
+let syncUidCounter = 0;
 export function newSyncUid(): string {
   try {
     const c = (globalThis as any).crypto;
     if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+    // Web Crypto UUID v4 via getRandomValues when randomUUID is
+    // unavailable: same entropy class, RFC 4122 layout.
+    if (c && typeof c.getRandomValues === 'function') {
+      const b = new Uint8Array(16);
+      c.getRandomValues(b);
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    }
   } catch { /* fall through */ }
-  return 'uid_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000000000).toString(36);
+  // Last resort (no Web Crypto at all): Date.now plus a monotonic
+  // module counter plus performance.now — never bare Math.random
+  // as the only entropy, so same-millisecond calls stay unique.
+  syncUidCounter += 1;
+  const perf = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? Math.floor(performance.now() * 1000) : 0;
+  return 'uid_' + Date.now().toString(36) + '_' + syncUidCounter.toString(36) + '_' + perf.toString(36);
 }
 function enqueueHookEntry(table: string, uid: string, op: 'upsert' | 'delete'): void {
   if (syncHookState.suppressed) return;

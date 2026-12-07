@@ -1,15 +1,23 @@
 {
-  "version": "3.1",
-  "buildNumber": 13,
+  "version": "3.2",
+  "buildNumber": 14,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "Inventory တွင် အမျိုးအစားနှင့် ယူနစ်အတွက် ရှိပြီးသားတန်ဖိုးများမှ ရွေးနိုင်သော အကြံပြုစာရင်း ပါမည် — အသစ်တန်ဖိုးလည်း ရိုက်ထည့်နိုင်သည်။",
-    "ဘောက်ချာတွင် ပစ္စည်းမရှိလျှင်လည်း ကိုယ်တိုင်ထည့်သွင်းမှုဖြင့် အဝင်ထည့်နိုင်ပြီ — အမည်တူရှိလျှင် ရှိပြီးပစ္စည်းနှင့် ပေါင်းမည်၊ မရှိလျှင် ပစ္စည်းအသစ် ဖန်တီးမည်။",
-    "ကိုယ်တိုင်ထည့်သောလိုင်းတိုင်းတွင် အသစ်/ရှိပြီး အမှတ်အသား ပြမည်။ ရောင်းဈေးကို မြင်သာအောင် ဖြည့်ရမည်။"
+    "အသုံးပြုနည်းလမ်းညွှန် (Guide) အသစ် — ဆိုင်ဖွင့်ခြင်းမှ နေ့စဉ်အသုံးပြုမှုအထိ အဆင့် ၁၅ ဆင့်၊ Sidebar မှ ဖွင့်နိုင်သည်။",
+    "ပထမအကြိမ်အသုံးပြုသူများအတွက် မျက်နှာတိုင်းတွင် လမ်းညွှန်ချက် ၄၀ ထည့်ထားသည်။",
+    "POS တွင် ပမာဏ +/− နှိပ်လျှင် ပျက်ကျခြင်း၊ ဒေတာပျောက်ခြင်း၊ SKU ထပ်ခြင်း၊ Barcode မဖြစ်မနေ ဖြစ်ခြင်းတို့ကို အရင်းခံမှ ပြင်ထားသည်။",
+    "ငွေသားအဝင်/အထွက် ကိုယ်တိုင်မှတ်တမ်းများ၊ ကုန်ကျစရိတ် ငွေပေးနည်းနှင့် လခ/သင်တန်း ငွေပေးသွင်းမှုများ Cash Session သို့ ရောက်ပြီ။",
+    "အော်ဒါ ခဏသိမ်းခြင်း (Hold/Park)၊ ရငွေ/ပြန်အမ်းငွေ ပြသခြင်းနှင့် တစ်စိတ်တစ်ပိုင်း အကြွေးပေးသွင်းခြင်း ပါလာသည်။",
+    "ဒေတာ မိတ္တူ (Backup) ထုတ်ယူနိုင်ပြီ၊ Analysis တွင် အမြတ်ခန့်မှန်းချက် ပါလာပြီး၊ Cash ပိတ်ရာတွင် ငွေစက္ကူအရေအတွက် ရေတွက်အကူ ပါလာသည်။",
+    "စာသားများကို Ks ဖြင့် တစ်သမတ်တည်း သုံးထားပြီး၊ စာမျက်နှာခေါင်းစဉ်များကို မြန်မာလို ပြောင်းထားသည်။"
   ],
   "changesEn": [
-    "Inventory category and unit fields now suggest values already used in this shop — new values can still be typed freely.",
-    "Vouchers can now be entered manually even with an empty catalog — a matching name joins the existing product, otherwise a new product is created.",
-    "Every manual line shows a new/existing badge before saving, and the sale price is entered in a visible field."
+    "New in-app usage guide — 15 steps from shop setup to daily use, opened from the Sidebar.",
+    "40 inline guidance hints added across the app for first-time users.",
+    "Root-cause fixes for the POS quantity crash, disappearing data, duplicate SKUs, and the secretly-required barcode.",
+    "Manual cash movements, expense payment methods, and fee/course payments now flow into the Cash Session.",
+    "Hold/Park for orders, tendered/change display, and partial credit payments added.",
+    "Data backup export, an estimated profit view in Analysis, and a denomination counting aid for Cash close.",
+    "Consistent Ks currency labels and Burmese page headings throughout."
   ]
 }

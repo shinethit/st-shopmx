@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { db } from '@/lib/db';
 import { printEodReport } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { useAuth } from '@/hooks/use-auth';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend,
@@ -37,7 +38,7 @@ function StatCard({ label, value, unit, color = '#2C2420', sub }: {
 }
 
 // ── End-of-Day Summary ─────────────────────────────────────────
-function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; date: Date }) {
+function EodSummary({ sales, credits, date }: { sales: ReturnType<typeof useLiveQuery>; credits?: ReturnType<typeof useLiveQuery>; date: Date }) {
   const todayStart = startOfDay(date).getTime();
   const todayEnd = todayStart + 86400000;
 
@@ -55,6 +56,10 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
     const txCount = todaySales.length;
     const avgTx = txCount > 0 ? Math.round(total / txCount) : 0;
     const pointsGiven = todaySales.reduce((s, sale) => s + (sale.pointsEarned || 0), 0);
+    const dayCredits = ((credits as { total: number; createdAt: number; creditType: string }[] || [])
+      .filter(c => c.creditType === 'sale' && c.createdAt >= todayStart && c.createdAt < todayEnd));
+    const creditsTotal = dayCredits.reduce((s, c) => s + c.total, 0);
+    const creditCount = dayCredits.length;
 
     // Top items today
     const itemMap: Record<string, number> = {};
@@ -72,7 +77,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
       staffMap[by].total += s.total;
     });
 
-    return { cash, kpay, card, total, txCount, avgTx, pointsGiven, topItems, staffMap };
+    return { cash, kpay, card, total, txCount, avgTx, creditsTotal, creditCount, pointsGiven, topItems, staffMap };
   }, [todaySales]);
 
   const printEod = () => {
@@ -92,16 +97,17 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
       </div>
 
       {/* Payment breakdown */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="စုစုပေါင်း" value={totals.total.toLocaleString()} unit="MMK" color="#2C2420" />
-        <StatCard label="ငွေသား" value={totals.cash.toLocaleString()} unit="MMK" />
-        <StatCard label="KPay" value={totals.kpay.toLocaleString()} unit="MMK" color="#16a34a" />
-        <StatCard label="Card" value={totals.card.toLocaleString()} unit="MMK" color="#2563eb" />
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <StatCard label="စုစုပေါင်း" value={totals.total.toLocaleString()} unit="Ks" color="#2C2420" />
+        <StatCard label="ငွေသား" value={totals.cash.toLocaleString()} unit="Ks" />
+        <StatCard label="KPay" value={totals.kpay.toLocaleString()} unit="Ks" color="#16a34a" />
+        <StatCard label="ကတ်" value={totals.card.toLocaleString()} unit="Ks" color="#2563eb" />
+        <StatCard label="အကြွေး" value={totals.creditsTotal.toLocaleString()} unit="Ks" color="#f59e0b" sub={'အကြွေးရောင်း ' + totals.creditCount + ' ကြိမ် · db.credits မှ'} />
       </div>
 
       <div className="grid grid-cols-3 gap-3">
         <StatCard label="အရောင်းကြိမ်" value={totals.txCount} unit="ကြိမ်" />
-        <StatCard label="ပျမ်းမျှ" value={totals.avgTx.toLocaleString()} unit="MMK/ကြိမ်" />
+        <StatCard label="ပျမ်းမျှ" value={totals.avgTx.toLocaleString()} unit="Ks/ကြိမ်" sub={'အရောင်း ' + totals.txCount + ' ကြိမ်ဖြင့် တွက်သည် (အကြွေးမပါ)'} />
         <StatCard label="Points ပေးသည်" value={totals.pointsGiven} unit="pts" color="#C5A880" />
       </div>
 
@@ -114,7 +120,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
           </div>
           <div className="divide-y divide-[#2C2420]/5">
             {Object.entries(totals.staffMap).length === 0 ? (
-              <div className="p-6 text-center opacity-20 italic text-sm">မရှိသေးပါ</div>
+              <div className="p-6 text-center opacity-20 italic text-sm">မရှိသေးပါ<div className="text-[10px] not-italic font-bold mt-1">ရောင်းမှု မရှိသေးပါ — POS မှာ ရောင်းပြီးမှ ဤနေရာတွင် ပေါ်မည်။</div></div>
             ) : Object.entries(totals.staffMap)
               .sort((a, b) => b[1].total - a[1].total)
               .map(([name, data]) => (
@@ -129,7 +135,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
                     </div>
                   </div>
                   <div className="font-mono font-black text-sm text-[#8B6B4F]">
-                    {data.total.toLocaleString()} MMK
+                    {data.total.toLocaleString()} Ks
                   </div>
                 </div>
               ))}
@@ -144,7 +150,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
           </div>
           <div className="divide-y divide-[#2C2420]/5">
             {totals.topItems.length === 0 ? (
-              <div className="p-6 text-center opacity-20 italic text-sm">မရှိသေးပါ</div>
+              <div className="p-6 text-center opacity-20 italic text-sm">မရှိသေးပါ<div className="text-[10px] not-italic font-bold mt-1">ရောင်းမှု မရှိသေးပါ — POS မှာ ရောင်းပြီးမှ ဤနေရာတွင် ပေါ်မည်။</div></div>
             ) : totals.topItems.map(([name, qty], i) => (
               <div key={name} className="px-5 py-3 flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -204,7 +210,7 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
                   tick={{ fontSize: 11, fontWeight: 900 }} width={60} />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
-                  formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} MMK`, 'ရောင်းငွေ']} />
+                  formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} Ks`, 'ရောင်းငွေ']} />
                 <Bar dataKey="ရောင်းငွေ" fill="#8B6B4F" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -215,7 +221,7 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
       {/* Staff cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {staffData.length === 0 ? (
-          <div className="col-span-2 py-16 text-center opacity-20 italic font-display text-xl">ဒေတာ မရှိသေးပါ</div>
+          <div className="col-span-2 py-16 text-center opacity-20 italic font-display text-xl">ဒေတာ မရှိသေးပါ<div className="text-xs not-italic font-bold mt-2">ရောင်းမှု မရှိသေးပါ — POS မှာ ရောင်းပြီးမှ ဤနေရာတွင် ပေါ်မည်။</div></div>
         ) : staffData.map((staff, i) => (
           <div key={staff.name} className="bg-white rounded-2xl border border-[#2C2420]/10 shadow-sm overflow-hidden">
             <div className={`px-5 py-3 flex items-center gap-3 ${i === 0 ? 'bg-[#C5A880]/10' : 'bg-[#2C2420]/3'}`}>
@@ -228,13 +234,13 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
               </div>
               <div className="text-right">
                 <div className="font-mono font-black text-base text-[#8B6B4F]">{staff.total.toLocaleString()}</div>
-                <div className="text-[8px] opacity-40 font-bold">MMK</div>
+                <div className="text-[8px] opacity-40 font-bold">Ks</div>
               </div>
             </div>
             <div className="grid grid-cols-3 divide-x divide-[#2C2420]/5 text-center">
               {[
                 { label: 'ကြိမ်', value: staff.count },
-                { label: 'ပျမ်းမျှ', value: `${(staff.avgTx / 1000).toFixed(1)}k` },
+                { label: 'ပျမ်းမျှ (Ks/ကြိမ်)', value: staff.avgTx.toLocaleString() },
                 { label: 'ရက်', value: staff.activeDays },
               ].map(d => (
                 <div key={d.label} className="py-3">
@@ -246,6 +252,7 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
           </div>
         ))}
       </div>
+      {staffData.length > 0 && (<p className="text-[10px] font-bold opacity-50">အကောင်းဆုံးမှာ စုစုပေါင်းအရောင်းဖြင့် အဆင့်သတ်မှတ်သည်။</p>)}
     </div>
   );
 }
@@ -253,7 +260,7 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
 
 // ── Export helpers ────────────────────────────────────────────
 function exportCSV(data: Record<string, unknown>[], filename: string) {
-  if (!data.length) return;
+  if (!data.length) { alert('ထုတ်ရန် ဒေတာ မရှိပါ'); return; }
   const headers = Object.keys(data[0]);
   const rows = data.map(row => headers.map(h => JSON.stringify(row[h] ?? '')).join(','));
   const csv = [headers.join(','), ...rows].join('\n');
@@ -299,8 +306,14 @@ function exportStaffReport(sales: { createdAt: number; total: number; createdBy:
 
 // ══════════════════════════════════════════════════════════════
 export default function AnalysisPage() {
+  const { session } = useAuth();
+  const userRecord = useLiveQuery(
+    async () => (session?.userId ? db.users.get(session.userId) : undefined),
+    [session?.userId]
+  );
+  const canViewCosts = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('view_costs');
   const [activeTab, setActiveTab] = useState<TabId>('sales');
-  const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
+  const [dateRange, setDateRange] = useState<'today' | 'week' | 'month'>('month');
   const [eodDate, setEodDate] = useState(new Date());
 
   const rangeStart = useMemo(() => {
@@ -322,6 +335,14 @@ export default function AnalysisPage() {
   const allSalesThisMonth = useLiveQuery(() =>
     db.sales.where('createdAt').between(startOfMonth(new Date()).getTime(), endOfMonth(new Date()).getTime()).toArray()
   );
+
+  const eodSales = useLiveQuery(() =>
+    db.sales.where('createdAt').between(startOfMonth(eodDate).getTime(), endOfMonth(eodDate).getTime()).toArray()
+  , [eodDate]);
+
+  const eodCredits = useLiveQuery(() =>
+    db.credits.where('createdAt').between(startOfMonth(eodDate).getTime(), endOfMonth(eodDate).getTime()).toArray()
+  , [eodDate]);
 
   const products = useLiveQuery(() => db.products.toArray());
 
@@ -357,6 +378,18 @@ export default function AnalysisPage() {
   }, [normalSales]);
 
   const totalRevenue = useMemo(() => normalSales.reduce((s, sale) => s + sale.total, 0), [normalSales]);
+  const profitEstimate = useMemo(() => {
+    if (!canViewCosts) return null;
+    const costById = new Map((products || []).map(p => [String(p.id), p.cost || 0]));
+    let revenue = 0;
+    let cost = 0;
+    (sales || []).forEach(s => {
+      const sign = (s as { isReturn?: boolean }).isReturn ? -1 : 1;
+      revenue += s.total;
+      s.items.forEach(i => { cost += sign * (costById.get(String(i.productId)) ?? 0) * i.quantity * (i.isBatch && i.batchSize ? i.batchSize : 1); });
+    });
+    return { revenue, cost, profit: revenue - cost };
+  }, [sales, products, canViewCosts]);
   const avgTx = normalSales.length > 0 ? Math.round(totalRevenue / normalSales.length) : 0;
 
   const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
@@ -422,11 +455,27 @@ export default function AnalysisPage() {
 
           {/* KPIs */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <StatCard label="စုစုပေါင်းရောင်းငွေ" value={totalRevenue.toLocaleString()} unit="MMK" color="#2C2420" />
+            <StatCard label="စုစုပေါင်းရောင်းငွေ" value={totalRevenue.toLocaleString()} unit="Ks" color="#2C2420" sub="အမြတ်မဟုတ် — ရောင်းရငွေ စုစုပေါင်း" />
             <StatCard label="ရောင်းကြိမ်" value={normalSales.length} unit="ကြိမ်" />
-            <StatCard label="ပျမ်းမျှ" value={avgTx.toLocaleString()} unit="MMK/ကြိမ်" color="#8B6B4F" />
-            <StatCard label="ပစ္စည်းအမျိုး" value={products?.length || 0} unit="မျိုး" color="#C5A880" />
+            <StatCard label="ပျမ်းမျှ" value={avgTx.toLocaleString()} unit="Ks/ကြိမ်" color="#8B6B4F" />
+            <StatCard label="စာရင်းထဲ ပစ္စည်းမျိုး" value={products?.length || 0} unit="မျိုး" color="#C5A880" />
           </div>
+
+          {canViewCosts && profitEstimate && (
+            <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-1">ခန့်မှန်း အမြတ် (ရွေးထားသော ကာလ)</div>
+                  <div className="font-mono font-black text-2xl text-[#2C2420]">{profitEstimate.profit.toLocaleString()} <span className="text-sm">Ks</span></div>
+                  <div className="text-[9px] font-bold mt-1 opacity-50">ခန့်မှန်းခြေ — လက်ရှိ ဝယ်ဈေးဖြင့် တွက်သည် · အကြွေးရောင်း မပါ · Return များ နှုတ်ပြီး တွက်သည်</div>
+                </div>
+                <div className="text-right text-xs font-bold opacity-60">
+                  <div>ရောင်းရငွေ {profitEstimate.revenue.toLocaleString()} Ks</div>
+                  <div>ကုန်ကျစရိတ် {profitEstimate.cost.toLocaleString()} Ks</div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -434,7 +483,7 @@ export default function AnalysisPage() {
             <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
               <div className="flex items-center gap-2 mb-5">
                 <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><TrendingUp size={16} /></div>
-                <h3 className="font-display italic text-lg">လစဉ် ရောင်းအား</h3>
+                <h3 className="font-display italic text-lg">ဤလ၏ နေ့စဉ် ရောင်းအား (ရက်ရွေးချယ်မှုနှင့် မသက်ဆိုင်)</h3>
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -444,7 +493,7 @@ export default function AnalysisPage() {
                     <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }}
                       tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
                     <Tooltip contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
-                      formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} MMK`]} />
+                      formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} Ks`]} />
                     <Bar dataKey="total" fill="#8B6B4F" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
@@ -455,7 +504,7 @@ export default function AnalysisPage() {
             <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
               <div className="flex items-center gap-2 mb-5">
                 <div className="p-2 bg-[#8B6B4F]/10 rounded-xl text-[#8B6B4F]"><PieIcon size={16} /></div>
-                <h3 className="font-display italic text-lg">ပစ္စည်းအမျိုးအစား</h3>
+                <h3 className="font-display italic text-lg">ပစ္စည်းစာရင်းထဲ အမျိုးအစားအလိုက် အရေအတွက်</h3>
               </div>
               <div className="h-40">
                 <ResponsiveContainer width="100%" height="100%">
@@ -468,6 +517,7 @@ export default function AnalysisPage() {
                 </ResponsiveContainer>
               </div>
               <div className="mt-3 space-y-1.5">
+                {categoryData.length > 4 && (<div className="text-[10px] font-bold opacity-50">နောက် {categoryData.length - 4} မျိုး ရှိသေးသည်</div>)}
                 {categoryData.slice(0, 4).map((cat, i) => (
                   <div key={cat.name} className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -500,7 +550,7 @@ export default function AnalysisPage() {
                 </div>
               ))}
               {topProducts.length === 0 && (
-                <div className="col-span-5 py-12 text-center opacity-20 italic font-display text-xl">ဒေတာ မရှိသေးပါ</div>
+                <div className="col-span-5 py-12 text-center opacity-20 italic font-display text-xl">ဒေတာ မရှိသေးပါ<div className="text-xs not-italic font-bold mt-2">ရောင်းမှု မရှိသေးပါ — POS မှာ ရောင်းပြီးမှ ဤနေရာတွင် ပေါ်မည်။</div></div>
               )}
             </div>
           </div>
@@ -517,7 +567,7 @@ export default function AnalysisPage() {
                 className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-colors border ${
                   dateRange === r ? 'bg-[#2C2420] text-[#FDFCF8] border-[#2C2420]' : 'bg-white border-[#2C2420]/10 text-[#2C2420]/50'
                 }`}>
-                {r === 'today' ? 'ယနေ့' : r === 'week' ? 'ဤရက်သတ္တ' : 'ဤလ'}
+                {r === 'today' ? 'ယနေ့' : r === 'week' ? 'ဤရက်သတ္တပတ်' : 'ဤလ'}
               </button>
             ))}
             </div>
@@ -539,7 +589,7 @@ export default function AnalysisPage() {
               onChange={e => setEodDate(e.target.value ? new Date(e.target.value) : new Date())}
               className="bg-white border border-[#2C2420]/10 rounded-xl py-2 px-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#8B6B4F]/20" />
           </div>
-          <EodSummary sales={allSalesThisMonth} date={eodDate} />
+          <EodSummary sales={eodSales} credits={eodCredits} date={eodDate} />
         </div>
       )}
     </div>

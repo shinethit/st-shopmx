@@ -9,6 +9,7 @@ import { format } from 'date-fns';
 import { Search, X, FileText, Printer, Edit2, Trash2, Copy } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 
 // HTML escaping for printed documents lives in lib/print.ts (escapeHtml, v2.6).
 
@@ -24,7 +25,7 @@ const STATUS_LABEL: Record<Quotation['status'], string> = {
   sent: 'ပို့ပြီး',
   accepted: 'လက်ခံပြီး',
   expired: 'သက်တမ်းကုန်',
-  converted: 'အသုံးပြုပြီး',
+  converted: 'ရောင်းပြီး',
 };
 
 const STATUS_STYLE: Record<Quotation['status'], { background: string; color: string }> = {
@@ -69,7 +70,7 @@ export default function QuotationsPage() {
     return list.filter(q => {
       if (statusFilter !== 'all' && effectiveStatus(q) !== statusFilter) return false;
       if (!s) return true;
-      return q.quoteNo.toLowerCase().includes(s) || (q.customerName ?? '').toLowerCase().includes(s);
+      return q.quoteNo.toLowerCase().includes(s) || (q.customerName ?? '').toLowerCase().includes(s) || (q.customerPhone ?? '').toLowerCase().includes(s);
     });
   }, [quotations, search, statusFilter]);
 
@@ -84,7 +85,7 @@ export default function QuotationsPage() {
   };
 
   const openConvert = (q: Quotation) => {
-    if (q.status === 'converted') { alert('ဤဈေးနှုန်းစာရင်းကို အသုံးပြုပြီးဖြစ်သည်'); return; }
+    if (q.status === 'converted') { alert('ဤဈေးနှုန်းစာရင်းကို ရောင်းပြီးဖြစ်သည်'); return; }
     if (effectiveStatus(q) === 'expired') { alert('ဤဈေးနှုန်းစာရင်း သက်တမ်းကုန်သွားပါပြီ — အသစ်ထုတ်ပေးပါ။'); return; }
     sessionStorage.setItem('st-pos:pending-quotation', JSON.stringify({
       quotationId: q.id, items: q.items, tableId: q.tableId, tableName: q.tableName,
@@ -96,7 +97,20 @@ export default function QuotationsPage() {
 
   const markExpired = async (q: Quotation) => {
     if (q.id == null) return;
+    if (!confirm('ဤဈေးနှုန်းစာရင်းကို သက်တမ်းကုန်ကြောင်း မှတ်မည်လား?')) return;
     await db.quotations.update(q.id, { status: 'expired', updatedAt: Date.now() });
+  };
+
+  const markSent = async (q: Quotation) => {
+    if (q.id == null) return;
+    if (!confirm('ဤဈေးနှုန်းစာရင်းကို ပို့ပြီးကြောင်း မှတ်မည်လား?')) return;
+    await db.quotations.update(q.id, { status: 'sent', updatedAt: Date.now() });
+  };
+
+  const markAccepted = async (q: Quotation) => {
+    if (q.id == null) return;
+    if (!confirm('ဤဈေးနှုန်းစာရင်းကို လက်ခံပြီးကြောင်း မှတ်မည်လား?')) return;
+    await db.quotations.update(q.id, { status: 'accepted', updatedAt: Date.now() });
   };
 
   const deleteQuotation = async (q: Quotation) => {
@@ -107,7 +121,10 @@ export default function QuotationsPage() {
   };
 
   const copyAsNew = async (q: Quotation) => {
-    const quoteNo = 'QT-' + format(new Date(), 'yyyyMMddHHmmss');
+    let quoteNo = 'QT-' + format(new Date(), 'yyyyMMddHHmmss');
+    const existingNos = new Set((await db.quotations.toArray()).map(x => x.quoteNo));
+    let suffix = 2;
+    while (existingNos.has(quoteNo)) { quoteNo = 'QT-' + format(new Date(), 'yyyyMMddHHmmss') + '-' + suffix; suffix += 1; }
     const now = Date.now();
     await db.quotations.add({
       quoteNo,
@@ -137,15 +154,18 @@ export default function QuotationsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display italic text-3xl md:text-4xl mb-1" style={{ color: 'var(--ink)' }}>ဈေးနှုန်းစာရင်း</h1>
-        <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>Quotation</p>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+        <div>
+          <h1 className="font-display italic text-3xl md:text-4xl mb-1" style={{ color: 'var(--ink)' }}>ဈေးနှုန်းစာရင်း</h1>
+          <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.6 }}>Quotation</p>
+        </div>
+        <Link href="/pos" className="px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest shadow-lg" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>ဈေးနှုန်းစာရင်း ထုတ်ရန် POS သို့ သွားမည်</Link>
       </div>
 
       <div className="flex gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={16} style={{ color: 'var(--ink-light)' }} />
-          <input type="text" placeholder="နံပါတ်၊ ဝယ်သူအမည်..."
+          <input type="text" placeholder="နံပါတ်၊ ဝယ်သူအမည်၊ ဖုန်း..."
             className="w-full rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none shadow-sm"
             style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
             value={search} onChange={e => setSearch(e.target.value)} />
@@ -158,13 +178,13 @@ export default function QuotationsPage() {
           <option value="sent">ပို့ပြီး</option>
           <option value="accepted">လက်ခံပြီး</option>
           <option value="expired">သက်တမ်းကုန်</option>
-          <option value="converted">အသုံးပြုပြီး</option>
+          <option value="converted">ရောင်းပြီး</option>
         </select>
       </div>
 
       <div className="space-y-2">
         {filtered.length === 0 && (
-          <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဈေးနှုန်းစာရင်း မရှိပါ</div>
+          <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဈေးနှုန်းစာရင်း မရှိပါ — POS တွင် ပစ္စည်းထည့်၍ ဈေးနှုန်းစာရင်း ထုတ်နိုင်သည်။</div>
         )}
         {filtered.map(q => {
           const eff = effectiveStatus(q);
@@ -172,6 +192,7 @@ export default function QuotationsPage() {
           const editable = eff === 'draft' || eff === 'sent';
           const deletable = q.status === 'draft' || q.status === 'sent' || q.status === 'expired';
           const copyable = eff === 'expired' || q.status === 'accepted';
+          const daysLeft = Math.ceil((q.validUntil - Date.now()) / 86400000);
           return (
             <div key={q.id} className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
               <div className="flex items-center justify-between gap-3">
@@ -184,11 +205,11 @@ export default function QuotationsPage() {
                     {q.customerName || 'ဝယ်သူအမည် မရှိ'}{q.customerPhone ? ' · ' + q.customerPhone : ''}{q.tableName ? ' · ' + q.tableName : ''}{q.orderType ? ' · ' + orderTypeLabel(q) : ''}
                   </div>
                   <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>
-                    {format(q.createdAt, 'dd/MM/yyyy HH:mm')} · သက်တမ်း {format(q.validUntil, 'dd/MM/yyyy')} အထိ
+                    {format(q.createdAt, 'dd/MM/yyyy HH:mm')} · သက်တမ်း {format(q.validUntil, 'dd/MM/yyyy')} အထိ{daysLeft > 0 && daysLeft <= 7 ? ' · ' + daysLeft + ' ရက် ကျန်' : ''}
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{q.total.toLocaleString()} MMK</div>
+                  <div className="font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{q.total.toLocaleString()} Ks</div>
                 </div>
               </div>
               <div className="flex gap-1.5 mt-3 flex-wrap">
@@ -202,6 +223,20 @@ export default function QuotationsPage() {
                   style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
                   ရောင်းချမှုအဖြစ် ပြောင်းမည်
                 </button>
+                {eff === 'draft' && (
+                  <button onClick={() => markSent(q)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest border"
+                    style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                    ပို့ပြီး မှတ်မည်
+                  </button>
+                )}
+                {eff === 'sent' && (
+                  <button onClick={() => markAccepted(q)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest border"
+                    style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                    လက်ခံပြီး မှတ်မည်
+                  </button>
+                )}
                 {editable && (
                   <button onClick={() => openEdit(q)}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest border"
@@ -230,6 +265,11 @@ export default function QuotationsPage() {
                   </button>
                 )}
               </div>
+              {!editable && (
+                <p className="text-[10px] font-bold mt-2" style={{ color: 'var(--ink-light)' }}>
+                  {eff === 'accepted' ? 'လက်ခံပြီးသော စာရင်းကို ပြင်၍မရပါ — အသစ်ကူးပြီး ပြင်နိုင်သည်။' : eff === 'expired' ? 'သက်တမ်းကုန်သော စာရင်းကို ပြင်၍မရပါ — အသစ်ကူးပြီး ပြင်နိုင်သည်။' : 'ရောင်းပြီးသော စာရင်းကို ပြင်၍မရပါ — အသစ်ကူးပြီး ပြင်နိုင်သည်။'}
+                </p>
+              )}
             </div>
           );
         })}
@@ -271,10 +311,10 @@ export default function QuotationsPage() {
               ))}
             </div>
             <div className="rounded-2xl p-4 mb-4 space-y-1 text-sm" style={{ background: 'var(--card2)' }}>
-              <div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>အသားတင်</span><span style={{ color: 'var(--ink)' }}>{selected.subtotal.toLocaleString()} MMK</span></div>
-              {selected.discountAmount > 0 && (<div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>လျှော့စျေး</span><span style={{ color: 'var(--ink)' }}>-{selected.discountAmount.toLocaleString()} MMK</span></div>)}
-              {selected.taxAmount != null && selected.taxAmount > 0 && (<div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>အခွန်</span><span style={{ color: 'var(--ink)' }}>{selected.taxAmount.toLocaleString()} MMK</span></div>)}
-              <div className="flex justify-between font-black"><span style={{ color: 'var(--ink)' }}>ကျသင့်ငွေ</span><span style={{ color: 'var(--ink)' }}>{selected.total.toLocaleString()} MMK</span></div>
+              <div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>အသားတင်</span><span style={{ color: 'var(--ink)' }}>{selected.subtotal.toLocaleString()} Ks</span></div>
+              {selected.discountAmount > 0 && (<div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>စုစုပေါင်း လျှော့စျေး</span><span style={{ color: 'var(--ink)' }}>-{selected.discountAmount.toLocaleString()} Ks</span></div>)}
+              {selected.taxAmount != null && selected.taxAmount > 0 && (<div className="flex justify-between"><span style={{ color: 'var(--ink-light)' }}>အခွန်</span><span style={{ color: 'var(--ink)' }}>{selected.taxAmount.toLocaleString()} Ks</span></div>)}
+              <div className="flex justify-between font-black"><span style={{ color: 'var(--ink)' }}>ကျသင့်ငွေ</span><span style={{ color: 'var(--ink)' }}>{selected.total.toLocaleString()} Ks</span></div>
             </div>
             {selected.notes && (<p className="text-xs mb-4" style={{ color: 'var(--ink2)' }}>{selected.notes}</p>)}
             <p className="text-[9px] font-bold text-center mb-4" style={{ color: 'var(--ink-light)' }}>This is an estimate, not a receipt / ဤသည်မှာ ခန့်မှန်းဈေးနှုန်းစာရင်းသာ ဖြစ်ပြီး ငွေလက်ခံဖြတ်ပိုင်းမဟုတ်ပါ</p>

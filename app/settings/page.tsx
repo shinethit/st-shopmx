@@ -16,7 +16,7 @@ import {
   Award,
   Barcode,
   Store, Printer, Shield, Users, Lock, Plus, Edit2, X,
-  Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw,
+  Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw, Download,
   Layers,
 } from 'lucide-react';
 // Images here are local data URLs or Cloudinary URLs; plain <img> is
@@ -153,30 +153,6 @@ function SaveToast({ show }: { show: boolean }) {
   );
 }
 
-const GIT_HISTORY: { date: string; lines: string[] }[] = [
-  {
-    date: 'Mar 5, 2026',
-    lines: [
-      'Initial commit (13c5cf9, 10:20 AM)',
-      'Update next.config.ts (2872a00, 1:57 PM)',
-      'major updates (391e101, 9:43 PM)',
-      'Update page.tsx (225ce88, 9:49 PM)',
-      'pos update (16616c0, 10:07 PM)',
-      'App Layout (69a74a5, 10:11 PM)',
-      'test (ffa262d, 10:13 PM)',
-      'pwa insert (8d57bf0, 10:17 PM)',
-    ],
-  },
-  {
-    date: 'Mar 6, 2026',
-    lines: [
-      'Update page.tsx (5e6ab13, 7:32 AM)',
-      'Update page.tsx (150a589, 6:50 PM)',
-      'Sidebar / AppLayout ပြင်ဆင်မှုများ (၈ ကြိမ်, 6:50-7:07 PM, 1e1426c ... d282789)',
-    ],
-  },
-];
-
 export default function SettingsPage() {
   const { session, shop, shopState, uploadState, signOutShop, triggerUpload } = useAuth();
   const isAdmin = session?.role === 'admin';
@@ -208,6 +184,8 @@ export default function SettingsPage() {
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [versionMsg, setVersionMsg] = useState<string | null>(null);
   const [versionError, setVersionError] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [photoMsg, setPhotoMsg] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Loyalty drafts (v2.7): text drafts committed ONLY by the
   // block's save button, with validation + a field-level error —
@@ -235,7 +213,7 @@ export default function SettingsPage() {
     const m2 = parseFloat(loyaltyDraft.tier2Multiplier);
     const m3 = parseFloat(loyaltyDraft.tier3Multiplier);
     if (!(rate > 0)) return setLoyaltyError('အမှတ်ရနှုန်း မှာ 0 ထက် ကြီးရမည်။');
-    if (!(redeem > 0)) return setLoyaltyError('အမှတ်တန်ဖိုး (MMK/pt) မှာ 0 ထက် ကြီးရမည်။');
+    if (!(redeem > 0)) return setLoyaltyError('အမှတ်တန်ဖိုး (Ks/pt) မှာ 0 ထက် ကြီးရမည်။');
     if (!(t2 > 0)) return setLoyaltyError('ငွေ အဆင့် သတ်မှတ်ချက် မှာ 0 ထက် ကြီးရမည်။');
     if (!(t3 > t2)) return setLoyaltyError('ရွှေ အဆင့် သတ်မှတ်ချက်မှာ ငွေ အဆင့်ထက် ကြီးရမည်။');
     if (!(m1 > 0) || !(m2 > 0) || !(m3 > 0)) return setLoyaltyError('အဆင့်တိုင်းအတွက် မြှောက်ကိန်း မှာ 0 ထက် ကြီးရမည်။');
@@ -477,6 +455,26 @@ export default function SettingsPage() {
     }
   };
 
+  const exportBackup = async () => {
+    try {
+      const out: Record<string, unknown[]> = {};
+      for (const table of db.tables) {
+        if (table.name === 'users' || table.name === 'authSessions') continue;
+        out[table.name] = await table.toArray();
+      }
+      const blob = new Blob([JSON.stringify({ version: '3.2', exportedAt: new Date().toISOString(), tables: out }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'st-pos-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupMsg('ဒေတာ မိတ္တူ ထုတ်ပြီးပါပြီ။');
+    } catch {
+      setBackupMsg('ဒေတာ မိတ္တူ ထုတ်၍ မရပါ။');
+    }
+  };
+
   return (
     <div className="max-w-2xl space-y-5 pb-16">
       {/* Header */}
@@ -491,13 +489,15 @@ export default function SettingsPage() {
           သိမ်းမည်
         </button>
       </div>
+      <p className="text-[9px] font-bold opacity-50 -mt-3">ပြင်လိုက်တိုင်း အလိုအလျောက် သိမ်းပါသည် — သိမ်းမည် ခလုတ်ကို ထပ်နှိပ်ရန် မလိုပါ။ <span>ခလုတ်မှိန်နေခြင်းမှာ သိမ်းစရာ မရှိခြင်းဖြစ်သည်။</span></p>
 
       {/* 1. Shop Identity */}
       <Section icon={<Store size={18} />} title="ဆိုင်အချက်အလက်">
         <div className="grid grid-cols-2 gap-4">
           <div>
             <Field label="ဆိုင်လိုဂို (Logo)">
-              <ImageUpload value={photoSrc(settings.shopLogoUrl, settings.shopLogo)} onChange={v => { handleChange({ shopLogo: v, shopLogoUrl: '', shopLogoPending: v !== '' }); void schedulePhotoUploadForSettings('shopLogo', v); }} fallback={settings.shopLogo} label="Logo Upload" />
+              <ImageUpload value={photoSrc(settings.shopLogoUrl, settings.shopLogo)} onChange={v => { handleChange({ shopLogo: v, shopLogoUrl: '', shopLogoPending: v !== '' }); void schedulePhotoUploadForSettings('shopLogo', v); }} fallback={settings.shopLogo} label="လိုဂို တင်မည်" />
+              <p className="text-[9px] opacity-30 mt-2 font-bold">ဖုန်းဖြင့် ရိုက်ထားသော ဓာတ်ပုံလည်း သုံးနိုင်သည်။</p>
             </Field>
           </div>
           <div className="space-y-4">
@@ -511,7 +511,7 @@ export default function SettingsPage() {
                   {copied ? <CheckCheck size={14} className="text-emerald-500" /> : <Copy size={14} />}
                 </button>
               </div>
-              <p className="text-[8px] opacity-25 mt-1 font-bold">ဆိုင်ပြသရန်သာ — Cloud တွင် ဆိုင်ခွဲခြားမှုကို ဆိုင်အကောင့်ဖြင့် လုပ်သည်</p>
+              <p className="text-[9px] opacity-50 mt-1 font-bold">ဤနံပါတ်သည် ဆိုင်ကို ခွဲခြားရန် သုံးသည် — ပြင်၍မရပါ။</p>
             </Field>
           </div>
           <div className="col-span-2">
@@ -536,16 +536,16 @@ export default function SettingsPage() {
 
       {/* 1b. Modules */}
       <Section icon={<Layers size={18} />} title="Module များ">
-        <p className="text-[9px] font-bold opacity-50 -mt-2">လိုအပ်တဲ့ Module တွေကိုသာ ဖွင့်ပါ။ ပိတ်ထားတဲ့ Module ရဲ့ ခလုတ်တွေ ပျောက်သွားမယ်၊ Data တွေ မပျက်ပါ။</p>
+        <p className="text-[9px] font-bold opacity-50 -mt-2">လိုအပ်တဲ့ Module တွေကိုသာ ဖွင့်ပါ။ ပိတ်ထားတဲ့ Module ရဲ့ ခလုတ်တွေ ပျောက်သွားမယ်၊ Data တွေ မပျက်ပါ။ အသစ်ဖွင့်သော ဆိုင်တွင် Module အားလုံး ပိတ်ထားသည် — လိုအပ်သည်များကို ဖွင့်ပါ။</p>
         {([
           { key: 'service', nameMy: 'Service', nameEn: 'Service', desc: 'Service ပစ္စည်း ရောင်းခြင်း + ဧရိယာ (sq ft) ဈေး။ ပိတ်ရင် +Svc ခလုတ်နှင့် Service ပစ္စည်းများ ပျောက်မည်။' },
           { key: 'units', nameMy: 'အဆင့်ဆင့် ယူနစ်', nameEn: 'Units + Batch', desc: 'အဆင့်ဆင့် ယူနစ် (ဒါဇင်/ကတ်) + ဒသမ အရေအတွက် + Batch။ ပိတ်ရင် အရေအတွက်များ ကိန်းပြည့်သာ ဖြစ်မည်။' },
           { key: 'recipe', nameMy: 'Recipe', nameEn: 'Recipe + Modifier', desc: 'Recipe + Modifier ရွေးချယ်မှု။ ပိတ်ရင် ဟင်းပွဲများ ပျောက်ပြီး၊ Modifier ပါပစ္စည်းများ အခြေခံဈေးဖြင့် ရောင်းမည်။' },
-          { key: 'tables', nameMy: 'စားပွဲ', nameEn: 'Tables', desc: 'စားပွဲ ရွေးခြင်း + ဆိုင်မှာစား / ယူသွားမည် / ပို့ဆောင်မည်။ ပိတ်ရင် စားပွဲစီမံခန့်ခွဲမှု ပျောက်မည်။' },
+          { key: 'tables', nameMy: 'စားပွဲ', nameEn: 'Tables', desc: 'စားပွဲ ရွေးခြင်း + ဆိုင်မှာစား / ယူသွားမည် / ပို့ဆောင်မည်။ ပိတ်ရင် စားပွဲစီမံခန့်ခွဲမှု ပျောက်မည်။ Settings ရှိ စားပွဲစာရင်းလည်း ပြန်ဖွင့်မှ မြင်ရမည်။' },
           { key: 'expiry', nameMy: 'သက်တမ်းကုန်', nameEn: 'Expiry', desc: 'သက်တမ်းကုန် ရက် ထည့်ခြင်း + သတိပေးချက်များ။ ပိတ်ရင် သက်တမ်းကုန် သတိပေးချက်များ ပျောက်မည်။' },
           { key: 'fees', nameMy: 'ကျောင်းလခ', nameEn: 'Fees', desc: 'လခစာရင်း၊ ကျောင်းသားစာရင်း၊ ကြွေးကျန်။ ပိတ်ရင် လခထုတ်ခြင်းနှင့် ငွေသွင်းခြင်း ခလုတ်များ ပျောက်မည်။' },
           { key: 'courses', nameMy: 'သင်တန်း', nameEn: 'Courses', desc: 'သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်။ ပိတ်ရင် အပ်နှံခြင်း ခလုတ်များ ပျောက်မည်။' },
-          { key: 'loyalty', nameMy: 'Loyalty + အဆင့်', nameEn: 'Loyalty + Tiers', desc: 'အမှတ်ပေးခြင်း + အဆင့်အလိုက် အမှတ်ပိုရခြင်း။ ပိတ်ရင် အမှတ်ပေးခြင်း/သုံးခြင်းနဲ့ အဆင့်ပြခြင်း ပျောက်မည်။ Data တွေ မပျက်ပါ။' },
+          { key: 'loyalty', nameMy: 'Loyalty + အဆင့်', nameEn: 'Loyalty + Tiers', desc: 'အမှတ်ပေးခြင်း + အဆင့်အလိုက် အမှတ်ပိုရခြင်း။ ပိတ်ရင် အမှတ်ပေးခြင်း/သုံးခြင်းနဲ့ အဆင့်ပြခြင်း ပျောက်မည်။ Data တွေ မပျက်ပါ။ ပိတ်ထားစဉ် ဆက်တင်များ မပေါ်ပါ — ပြန်ဖွင့်မှ ပြန်ပေါ်သည်။' },
           { key: 'stocktake', nameMy: 'စတော့ကောက်', nameEn: 'Stock-Take', desc: 'ပစ္စည်းလက်ကျန် အကုန်ရေတွက် + ကွာခြားမှု ပြင်ဆင်ခြင်း။ ပိတ်ရင် စတင်/ရေတွက်ခြင်း ခလုတ်များ ပျောက်မည်။ ပြီးခဲ့သော ကောက်ယူမှုများ မပျက်ပါ။' },
         ] as const).map(m => (
           <div key={m.key} className="flex items-center justify-between gap-3">
@@ -583,8 +583,9 @@ export default function SettingsPage() {
           </div>
           <div className="col-span-2">
             <Field label="KPay QR Code">
-              <ImageUpload value={photoSrc(settings.kpayQrImageUrl, settings.kpayQrImage)} onChange={v => { handleChange({ kpayQrImage: v, kpayQrImageUrl: '', kpayQrPending: v !== '' }); void schedulePhotoUploadForSettings('kpayQrImage', v); }} fallback={settings.kpayQrImage} label="QR Upload" />
+              <ImageUpload value={photoSrc(settings.kpayQrImageUrl, settings.kpayQrImage)} onChange={v => { handleChange({ kpayQrImage: v, kpayQrImageUrl: '', kpayQrPending: v !== '' }); void schedulePhotoUploadForSettings('kpayQrImage', v); }} fallback={settings.kpayQrImage} label="QR တင်မည်" />
               <p className="text-[9px] opacity-30 mt-2 font-bold">POS တွင် KPay ရွေးသောအခါ ဤ QR ပြသပါမည်</p>
+              <p className="text-[9px] opacity-30 mt-1 font-bold">ဖုန်းဖြင့် ရိုက်ထားသော ဓာတ်ပုံလည်း သုံးနိုင်သည်။</p>
             </Field>
           </div>
         </div>
@@ -592,7 +593,7 @@ export default function SettingsPage() {
 
       {/* 3. Printer */}
       <Section icon={<Printer size={18} />} title="Printer / ပြေစာ ဆက်တင်">
-        <Field label="စာရွက်အရွယ်အစား">
+        <Field label="ပြေစာ စာရွက်အရွယ်အစား">
           <div className="grid grid-cols-3 gap-2">
             {PAPER_SIZES.map(p => (
               <button key={p.value} type="button" onClick={() => handleChange({ paperSize: p.value })}
@@ -640,7 +641,7 @@ export default function SettingsPage() {
 
         <div className="flex items-center justify-between p-4 bg-[#2C2420]/5 rounded-2xl">
           <div>
-            <div className="text-sm font-black text-[#2C2420]">Print Dialog အလိုအလျောက် ဖွင့်မည်</div>
+            <div className="text-sm font-black text-[#2C2420]">Print ဝင်းဒိုး အလိုအလျောက် ဖွင့်မည်</div>
             <div className="text-[9px] opacity-40 font-bold mt-0.5">ဖွင့်ထားလျှင် ပြေစာထုတ်သည့်အခါ Print Dialog အလိုအလျောက် ပေါ်လာမည်။ ပိတ်ထားလျှင် ပြေစာကို ဝင်းဒိုးအဖြစ် ဖွင့်ပြပြီး လက်ဖြင့် Print နှိပ်ရမည်။</div>
           </div>
           <button onClick={() => handleChange({ showPrintPreview: !settings.showPrintPreview })}
@@ -709,6 +710,7 @@ export default function SettingsPage() {
             </div>
             {settings.printConnection === 'bluetooth' && (
               <div className="space-y-3">
+                <p className="text-[9px] font-bold opacity-50 leading-relaxed">Bluetooth UUID များကို အက်ပ်က အလိုအလျောက် ရှာမပေးပါ — ပရင်တာ၏ လက်စွဲစာအုပ် သို့မဟုတ် ကိုယ်ထည်ပေါ်က တံဆိပ်တွင် ရှာပါ၊ မတွေ့လျှင် ရောင်းချသူထံ မေးပါ။ ပရင်တာ မော်ဒယ်အလိုက် UUID ကွဲပြားနိုင်သည်။</p>
                 <Field label="Bluetooth Service UUID">
                   <input className={inp} value={settings.btServiceUuid}
                     onChange={e => handleChange({ btServiceUuid: e.target.value })} placeholder="000018f0-0000-1000-8000-00805f9b34fb" />
@@ -845,7 +847,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between mb-3">
             <div>
               <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>အခွန် (Tax) ထည့်သွင်းမည်</div>
-              <div className="text-[9px] font-bold opacity-50">ဘောင်ချာတွင် Tax ထပ်ထည့်ပါမည်</div>
+              <div className="text-[9px] font-bold opacity-50">ပြေစာတွင် Tax ထပ်ထည့်ပါမည်</div>
             </div>
             <button type="button"
               onClick={() => handleChange({ taxEnabled: !(settings.taxEnabled ?? false) })}
@@ -871,6 +873,7 @@ export default function SettingsPage() {
               </div>
             </Field>
           )}
+          <p className="text-[9px] opacity-40 mt-2 font-bold">ဥပမာ — စုစုပေါင်း 10,000 Ks + Tax 5% = 10,500 Ks</p>
         </div>
       </Section>
 
@@ -880,19 +883,19 @@ export default function SettingsPage() {
       <Section icon={<Award size={18} />} title="Loyalty + အဆင့်">
         <p className="text-[9px] font-bold opacity-50 -mt-2">အဆင့်ကို ဝယ်သူ ရောက်ဖူးသော အမြင့်ဆုံး စုစုပေါင်းဝယ်ယူငွေ မှ အလိုအလျောက် တွက်ပါသည်။ အဆင့်တက်လျှင် ချက်ချင်းပြောင်းပြီး၊ Return ကြောင့် ဘယ်တော့မှ အဆင့်မကျပါ။ အကျိုးခံစားခွင့်မှာ အမှတ်ပိုရခြင်းသာ ဖြစ်ပါသည်။</p>
         <div className="grid grid-cols-2 gap-4">
-          <Field label="အမှတ်ရနှုန်း — ဘယ်လောက် MMK ရောင်းရင် 1 မှတ် ရမလဲ">
+          <Field label="အမှတ်ရနှုန်း — ဘယ်လောက် Ks ရောင်းရင် 1 မှတ် ရမလဲ">
             <input className={inp} type="number" min="1" step="1" value={loyaltyDraft.pointsPerAmount}
               onChange={e => setLoyaltyDraft(d => ({ ...d, pointsPerAmount: e.target.value }))} />
           </Field>
-          <Field label="အမှတ်တန်ဖိုး (MMK / 1 မှတ်)">
+          <Field label="အမှတ်တန်ဖိုး (Ks / 1 မှတ်)">
             <input className={inp} type="number" min="1" step="1" value={loyaltyDraft.pointsRedeemValue}
               onChange={e => setLoyaltyDraft(d => ({ ...d, pointsRedeemValue: e.target.value }))} />
           </Field>
-          <Field label="ငွေ အဆင့် — စုစုပေါင်း ရောင်းအား (MMK)">
+          <Field label="ငွေ အဆင့် — စုစုပေါင်း ရောင်းအား (Ks)">
             <input className={inp} type="number" min="1" step="1000" value={loyaltyDraft.tier2Threshold}
               onChange={e => setLoyaltyDraft(d => ({ ...d, tier2Threshold: e.target.value }))} />
           </Field>
-          <Field label="ရွှေ အဆင့် — စုစုပေါင်း ရောင်းအား (MMK)">
+          <Field label="ရွှေ အဆင့် — စုစုပေါင်း ရောင်းအား (Ks)">
             <input className={inp} type="number" min="1" step="1000" value={loyaltyDraft.tier3Threshold}
               onChange={e => setLoyaltyDraft(d => ({ ...d, tier3Threshold: e.target.value }))} />
           </Field>
@@ -912,6 +915,7 @@ export default function SettingsPage() {
         {loyaltyError && (
           <p className="text-xs font-black text-red-500">{loyaltyError}</p>
         )}
+        <p className="text-[9px] font-bold opacity-50">ဤအကွက် ၇ ခုသည် အောက်က Loyalty ဆက်တင် သိမ်းမည် ခလုတ်ဖြင့်မှ သိမ်းသည် — အထက်က သိမ်းမည် ခလုတ်ဖြင့် မသိမ်းပါ။</p>
         <button onClick={saveLoyaltySettings}
           className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs"
           style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
@@ -976,7 +980,7 @@ export default function SettingsPage() {
                     className="p-2 hover:bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><Edit2 size={14} /></button>
                   {user.lockedUntil && user.lockedUntil > Date.now() && (
                     <button onClick={async () => { const m = await import('@/lib/sync'); await m.unlockStaffMember(user.id!); }}
-                      className="p-2 hover:bg-amber-50 text-amber-500 rounded-xl" title="သော့ဖွင့်မည်"><Lock size={14} /></button>
+                      className="p-2 hover:bg-amber-50 text-amber-500 rounded-xl" title="သော့ဖွင့်မည်" aria-label="သော့ဖွင့်မည်"><Lock size={14} /></button>
                   )}
                   <button onClick={async () => {
                     if (user.username === session?.username) return alert('မိမိကိုယ်တိုင် မဖျက်နိုင်ပါ');
@@ -987,6 +991,10 @@ export default function SettingsPage() {
             ))}
           </div>
         </Section>
+      )}
+
+      {!isAdmin && (
+        <p className="text-[9px] font-bold opacity-50">ဝန်ထမ်းများ ကဏ္ဍကို Admin သာလျှင် မြင်ရသည်။</p>
       )}
 
       {/* 6. PIN Change */}
@@ -1020,6 +1028,7 @@ export default function SettingsPage() {
             className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
             PIN ပြောင်းမည်
           </button>
+          <p className="text-[9px] font-bold opacity-50 mt-3">PIN သော့ခတ်ခံရလျှင် Master Admin က ဝန်ထမ်းစာရင်းမှ သော့ဖွင့်နိုင်သည်။</p>
         </form>
       </Section>
 
@@ -1031,7 +1040,7 @@ export default function SettingsPage() {
             <h3 className="font-display italic text-xl text-red-600">အန္တရာယ် ဇုန်</h3>
           </div>
           <div className="p-6 space-y-4">
-            <p className="text-xs text-red-400 font-bold leading-relaxed">ဒေတာ အားလုံး ဖျက်ပစ်မည်ဆိုလျှင် ပြန်မရနိုင်ပါ။</p>
+            <p className="text-xs text-red-400 font-bold leading-relaxed">ရောင်းချမှု၊ ပစ္စည်း၊ ဝယ်သူ၊ လခ၊ သင်တန်း စသော လုပ်ငန်းဒေတာများ ဖျက်ပါမည်။ ဝန်ထမ်းစာရင်း၊ ဆက်တင်နှင့် ဆိုင်အကောင့် မပျက်ပါ။ ဖျက်ပြီးလျှင် ပြန်မရနိုင်ပါ — မဖျက်မီ ဒေတာ မိတ္တူ ထုတ်ထားပါ။</p>
             <button onClick={async () => {
               if (!isAdmin) return;
               if (confirm('သတိ! ဒေတာ အားလုံး ပြန်မရနိုင်အောင် ဖျက်မည်။ ဆက်လုပ်မည်လား?')) {
@@ -1064,31 +1073,47 @@ export default function SettingsPage() {
             {shop ? ('ဆိုင်အကောင့်: ' + shop.email) : 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ'}
           </div>
           <p className="text-[9px] font-bold opacity-50 leading-relaxed">
-            {shopState === 'signed-in'
-              ? 'ချိတ်ဆက်ထားသည် — ဒေတာများ Cloud သို့ အလိုအလျောက် ပို့ဆောင်နေသည်။'
-              : shopState === 'cached-offline'
-                ? 'အင်တာနက်မရှိပါ — စက်တွင်းဒေတာဖြင့် သုံးနေသည်။ အင်တာနက်ရလျှင် အလိုအလျောက် ပို့ဆောင်မည်။'
-                : 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ — အက်ပ်ကို ဖွင့်လျှင် ဆိုင်အကောင့် ဝင်ရမည်။'}
+            {shopState === 'signed-in' && (uploadState === 'pending' || uploadState === 'later')
+              ? (uploadState === 'pending'
+                ? 'ဒေတာ Cloud သို့ တင်ရန် စောင့်နေသည် — အလိုအလျောက် ပို့ဆောင်ခြင်း မဟုတ်ပါ။'
+                : 'ဒေတာ Cloud သို့ မတင်ရသေးပါ — အောက်က Upload လုပ်မည် ကို နှိပ်ပါ။')
+              : shopState === 'signed-in'
+                ? 'ချိတ်ဆက်ထားသည် — ဒေတာများ Cloud သို့ အလိုအလျောက် ပို့ဆောင်နေသည်။'
+                : shopState === 'cached-offline'
+                  ? 'အင်တာနက်မရှိပါ — စက်တွင်းဒေတာဖြင့် သုံးနေသည်။ အင်တာနက်ရလျှင် အလိုအလျောက် ပို့ဆောင်မည်။'
+                  : 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ — အက်ပ်ကို ဖွင့်လျှင် ဆိုင်အကောင့် ဝင်ရမည်။'}
           </p>
-          {uploadState === 'later' && (
+          <p className="text-[9px] font-bold opacity-50 leading-relaxed">Upload လုပ်မည် ခလုတ်သည် ဒေတာ Cloud သို့ မတင်ရသေးချိန်မှသာ ပေါ်သည်။</p>
+          {(uploadState === 'later' || uploadState === 'pending') && (
             <button onClick={() => { void triggerUpload(); }}
               className="w-full py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
               Upload လုပ်မည်
             </button>
           )}
           {shop && (
-            <button onClick={() => { void startPhotoMigrationIfNeeded(shop.uid); }}
+            <button onClick={() => { void startPhotoMigrationIfNeeded(shop.uid).then(p => setPhotoMsg(p.paused ? 'ဓာတ်ပုံ ပို့ခြင်း ခေတ္တ ရပ်ထားသည် — ' + p.done + '/' + p.total : 'ဓာတ်ပုံ ' + p.done + '/' + p.total + ' ပို့ပြီးပါပြီ။')).catch(() => setPhotoMsg('ဓာတ်ပုံ ပို့၍ မရပါ။')); }}
               className="w-full py-3 border-2 border-dashed border-[#2C2420]/15 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420]/60 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors">
               ဓာတ်ပုံများ Cloud သို့ ပို့မည်
             </button>
           )}
+          {photoMsg && (<p className="text-[9px] font-bold opacity-60 leading-relaxed">{photoMsg}</p>)}
           {shop && (
-            <button onClick={() => { void signOutShop(); }}
+            <button onClick={() => { if (confirm('ဆိုင်အကောင့်မှ ထွက်မည်လား? စက်တွင်းဒေတာ ဆက်ရှိမည်။')) void signOutShop(); }}
               className="w-full py-3 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420]/70 hover:bg-red-50 hover:text-red-500 transition-colors">
               ဆိုင်အကောင့်မှ ထွက်မည်
             </button>
           )}
         </div>
+      </Section>
+
+      {/* 7c. Data Backup (DQ-12, export only) */}
+      <Section icon={<Download size={18} />} title="ဒေတာ မိတ္တူ (Backup)">
+        <p className="text-[9px] font-bold opacity-50 leading-relaxed">လုပ်ငန်းဒေတာ ဇယားအားလုံး (ပစ္စည်း၊ ရောင်းချမှု၊ ဝယ်သူ၊ အကြွေး၊ လခ၊ သင်တန်း အပါအဝင်) ကို JSON ဖိုင်အဖြစ် ထုတ်ယူနိုင်သည်။ ဝန်ထမ်းအချက်အလက်နှင့် လော့ဂ်အင် အချက်အလက်များ မပါဝင်ပါ။ ဒေတာ ပြန်သွင်းခြင်း (Import) မရသေးပါ — မိတ္တူကို ဖိုင်အဖြစ် သိမ်းထားပါ။</p>
+        <button onClick={() => { void exportBackup(); }}
+          className="w-full py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
+          ဒေတာ မိတ္တူ ထုတ်မည် (JSON)
+        </button>
+        {backupMsg && (<p className="text-[9px] font-bold opacity-60 leading-relaxed">{backupMsg}</p>)}
       </Section>
 
       {/* 8. Version / Change Log (Cloud Sync section above) */}
@@ -1119,18 +1144,6 @@ export default function SettingsPage() {
             </button>
           )}
         </div>
-        <div className="border-t pt-4" style={{ borderColor: 'var(--line)' }}>
-          <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>ရှေ့မှတ်တမ်း (Git history — ဗားရှင်းနံပါတ်မရှိပါ)</div>
-          <p className="text-[9px] font-bold opacity-50">2.0 က ပထမဆုံး နံပါတ်တပ် ဗားရှင်းဖြစ်ပါတယ်။ အချိန်များမှာ GMT+6:30 ဖြစ်ပါတယ်။</p>
-          {GIT_HISTORY.map(g => (
-            <div key={g.date} className="mt-3">
-              <div className="text-xs font-black" style={{ color: 'var(--ink)' }}>{g.date}</div>
-              <ul className="list-disc pl-5 space-y-1 text-xs font-bold" style={{ color: 'var(--ink2)' }}>
-                {g.lines.map((line, i) => (<li key={i}>{line}</li>))}
-              </ul>
-            </div>
-          ))}
-        </div>
       </Section>
 
       <SaveToast show={saveToast} />
@@ -1144,6 +1157,7 @@ export default function SettingsPage() {
         <form onSubmit={handleUserSubmit} className="space-y-4">
           <Field label="အသုံးပြုသူအမည်">
             <input name="username" defaultValue={editingUser?.username} required className={inp} />
+            <p className="text-[9px] font-bold opacity-50 mt-1">အမည်တူ ဝန်ထမ်း ရှိနေလျှင် သိမ်းဆည်း၍မရပါ။</p>
           </Field>
           <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (၈ လုံး တိတိ)'}>
             <input name="pin" type="password" inputMode="numeric" maxLength={8}

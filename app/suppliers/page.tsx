@@ -84,7 +84,7 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
   const filtered = useMemo(() => {
     if (!products) return [];
     const s = search.toLowerCase();
-    return products.filter(p => !p.isService && (p.name.toLowerCase().includes(s) || p.barcode.includes(s))).slice(0, 8);
+    return products.filter(p => !p.isService && (p.name.toLowerCase().includes(s) || (p.barcode || '').includes(s))).slice(0, 8);
   }, [products, search]);
 
   const addItem = (p: typeof products extends (infer T)[] | undefined ? T : never) => {

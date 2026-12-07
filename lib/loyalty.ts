@@ -97,7 +97,7 @@ export function tierFor(effectiveSpend: number, s: LoyaltySettings): TierInfo {
 export function tierDisplay(effectiveSpend: number, s: LoyaltySettings): string {
   const t = tierFor(effectiveSpend, s);
   if (t.nextThreshold == null || t.nextNameMy == null) return 'အဆင့်: ' + t.nameMy + ' — နောက် အဆင့်မရှိ';
-  return 'အဆင့်: ' + t.nameMy + ' — ' + t.nextNameMy + 'ရောက်ရန် ' + Math.max(0, t.nextThreshold - effectiveSpend).toLocaleString() + ' ကျပ်လို';
+  return 'အဆင့်: ' + t.nameMy + ' — ' + t.nextNameMy + 'ရောက်ရန် ' + Math.max(0, t.nextThreshold - effectiveSpend).toLocaleString() + ' Ksလို';
 }
 
 // Exact earn formula (design section 1.2):
