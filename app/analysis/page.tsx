@@ -97,7 +97,7 @@ function EodSummary({ sales, credits, date }: { sales: ReturnType<typeof useLive
       </div>
 
       {/* Payment breakdown */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 st-stats">
         <StatCard label="စုစုပေါင်း" value={totals.total.toLocaleString()} unit="Ks" color="#2C2420" />
         <StatCard label="ငွေသား" value={totals.cash.toLocaleString()} unit="Ks" />
         <StatCard label="KPay" value={totals.kpay.toLocaleString()} unit="Ks" color="#16a34a" />
@@ -105,7 +105,7 @@ function EodSummary({ sales, credits, date }: { sales: ReturnType<typeof useLive
         <StatCard label="အကြွေး" value={totals.creditsTotal.toLocaleString()} unit="Ks" color="#f59e0b" sub={'အကြွေးရောင်း ' + totals.creditCount + ' ကြိမ် · db.credits မှ'} />
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 gap-3 st-stats">
         <StatCard label="အရောင်းကြိမ်" value={totals.txCount} unit="ကြိမ်" />
         <StatCard label="ပျမ်းမျှ" value={totals.avgTx.toLocaleString()} unit="Ks/ကြိမ်" sub={'အရောင်း ' + totals.txCount + ' ကြိမ်ဖြင့် တွက်သည် (အကြွေးမပါ)'} />
         <StatCard label="Points ပေးသည်" value={totals.pointsGiven} unit="pts" color="#C5A880" />
@@ -454,7 +454,7 @@ export default function AnalysisPage() {
           </div>
 
           {/* KPIs */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 st-stats">
             <StatCard label="စုစုပေါင်းရောင်းငွေ" value={totalRevenue.toLocaleString()} unit="Ks" color="#2C2420" sub="အမြတ်မဟုတ် — ရောင်းရငွေ စုစုပေါင်း" />
             <StatCard label="ရောင်းကြိမ်" value={normalSales.length} unit="ကြိမ်" />
             <StatCard label="ပျမ်းမျှ" value={avgTx.toLocaleString()} unit="Ks/ကြိမ်" color="#8B6B4F" />

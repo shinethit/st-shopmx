@@ -535,7 +535,7 @@ export default function FeesPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 st-stats">
         {[
           { label: 'စုစုပေါင်း ပေးပြီး (အားလုံး)', value: summaries.collected.toLocaleString(), unit: 'Ks', color: 'text-emerald-500' },
           { label: 'ကျန်ရှိသော (အားလုံး)', value: summaries.remaining.toLocaleString(), unit: 'Ks', color: 'text-red-500' },

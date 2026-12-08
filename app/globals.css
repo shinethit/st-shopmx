@@ -205,6 +205,35 @@ html.dark .sticky { background-color: var(--bg) !important; border-color: var(--
   transition-duration: 0.15s;
   transition-timing-function: ease;
 }
+
+/* ── Mobile responsiveness (v3.4) ────────────────────────── */
+/* Phone rules ONLY: every rule sits inside a max-width media
+   query, so above 768px (and especially at desktop widths)
+   this block is inert — no class, style, colour, label,
+   route or behaviour changes there. Mechanism: the
+   codebase's own globals.css @media pattern (the one
+   existing breakpoint is the min-width:1024px scrollbar
+   rule) plus the Tailwind variants already used in JSX.
+   Hook classes (st-*) are styling hooks only; they carry
+   no rules outside these two queries. */
+@media (max-width: 768px) {
+  body, main { overflow-x: clip; }
+  .st-hamburger { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  aside .sidebar-nav-item { min-height: 44px; }
+  aside button { min-height: 44px; min-width: 44px; }
+  div.fixed.inset-0 > div.relative { max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .st-scanner button { min-height: 44px; min-width: 44px; }
+  .st-cart-actions button { min-height: 44px; }
+  .st-pos-search { min-width: 0; }
+  .st-pos-search input { min-width: 0; }
+}
+@media (max-width: 480px) {
+  .st-stack-480 { grid-template-columns: minmax(0, 1fr) !important; flex-direction: column; }
+  .st-stack-480 > * { min-width: 0; }
+  .st-stats .text-xl, .st-stats .text-2xl { font-size: 17px; }
+  .dashboard-stat-strip .text-2xl { font-size: 20px; }
+}
+
 button, a, [class*="transition"] {
   transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   transition-duration: 0.15s;

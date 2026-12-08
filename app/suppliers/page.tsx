@@ -308,7 +308,7 @@ export default function SuppliersPage() {
 
       {/* Summary */}
       {suppliers && suppliers.length > 0 && (
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-3 gap-4 st-stack-480 st-stats">
           {[
             { label: 'Supplier အရေအတွက်', value: suppliers.length, unit: 'ဦး', color: 'var(--gold)' },
             { label: 'ကြွေးကျန်', value: suppliers.filter(s => s.balance > 0).length, unit: 'ဦး', color: '#f59e0b' },

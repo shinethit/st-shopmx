@@ -126,7 +126,7 @@ export default function CashPage() {
           </div>
 
           {sessionStats && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 st-stats">
               {[
                 { label: 'ဖွင့်ချိန်ငွေ', value: activeSession.openingCash, color: 'var(--ink)' },
                 { label: 'ရောင်းအားစုစုပေါင်း', value: sessionStats.totalSales, color: 'var(--gold)' },

@@ -1,17 +1,15 @@
 {
-  "version": "3.3",
-  "buildNumber": 15,
+  "version": "3.4",
+  "buildNumber": 16,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ရှာဖွေမှု မတွေ့လျှင် မတွေ့ဟု ပြမည် — 'မရှိသေးပါ' စာသားမှာ စာရင်း လုံးဝမရှိမှသာ ပြမည်။",
-    "ပြေစာအပါအဝင် နေရာတိုင်းတွင် ငွေကြေးကို Ks ဖြင့် တစ်သမတ်တည်း ပြမည်။",
-    "ဝယ်ဈေးနှင့် Markup ပြောင်းလျှင် ရောင်းဈေး အလိုအလျောက် မှန်ကန်စွာ ပြန်တွက်မည် — ကိုယ်တိုင် ရိုက်ထားသော ရောင်းဈေးကို မပြောင်းပါ။",
-    "ပစ္စည်းထည့်ရာတွင် သက်တမ်းကုန်ရက် အကွက်ကို အမြဲပြမည် — ဆက်တင်က Expiry ခလုတ်က သတိပေးချက်နှင့် ကော်လံကိုသာ ထိန်းချုပ်မည်။"
+    "ဖုန်း (၃၉၀px) တွင် စာမျက်နှာများ ဘေးတိုက် ရွေ့စရာ မလိုတော့ဘဲ Modal များနှင့် စာရင်းများ မျက်နှာပြင်အတွင်း အံဝင်အောင် ပြင်ထားသည်။",
+    "POS တွင် ရှာဖွေသည့်အကွက် ကျဉ်းသွားခြင်း၊ စုစုပေါင်းနှင့် ငွေချေ/အကြွေး ခလုတ်များကို ဖုန်းတွင် နှိပ်ရလွယ်ကူအောင် ပြင်ထားသည်။",
+    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ တွက်ချက်မှုများ အတိုင်းဖြစ်သည်။"
   ],
   "changesEn": [
-    "Empty searches now say no match was found; the 'nothing yet' message appears only when a list is truly empty.",
-    "Ks is now the single currency label everywhere, including printed receipts.",
-    "Sell price now re-computes correctly from cost and markup, and a manually typed sell price is never overwritten.",
-    "The expiry-date field is now always shown in the product form; the Settings Expiry toggle still controls alerts and the column."
+    "On phones (390px) pages no longer scroll sideways, and modals and lists fit inside the viewport.",
+    "In POS the search field, totals, and Pay/Credit buttons are easier to tap on a phone.",
+    "Desktop is unchanged — same colours, labels, routes, and calculations."
   ]
 }

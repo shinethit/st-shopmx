@@ -304,7 +304,7 @@ export default function ReturnsPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 gap-4 st-stats">
         <div className="p-5 rounded-2xl border shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
           <div className="text-[9px] font-black uppercase tracking-widest mb-2" style={{ color: 'var(--ink-light)' }}>စုစုပေါင်း Return</div>
           <div className="font-mono font-black text-2xl" style={{ color: 'var(--ink)' }}>{allReturns?.length || 0}</div>

@@ -317,7 +317,7 @@ export default function CreditsPage() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 st-stats">
         {[
           { label: tab === 'sale' ? 'ကြွေးကျန်' : 'ပေးရကျန်', value: stats.totalDebt.toLocaleString(), unit: 'Ks', color: 'text-red-500' },
           { label: 'မပေးရသေး', value: stats.openCount, unit: 'ခု', color: '' },

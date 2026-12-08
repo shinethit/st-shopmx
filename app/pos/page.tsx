@@ -1420,7 +1420,7 @@ export default function PosPage() {
         </div>
 
         {/* Mode toggle + Checkout buttons */}
-        <div className="space-y-2">
+        <div className="space-y-2 st-cart-actions">
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => setIsCreditMode(false)}
@@ -1462,7 +1462,7 @@ export default function PosPage() {
       <div className="flex-1 flex flex-col overflow-hidden p-3">
         {/* Top bar */}
         <div className="flex gap-2 mb-3">
-          <div className="relative flex-1">
+          <div className="relative flex-1 st-pos-search">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 opacity-30" size={16} />
             <input type="text" placeholder="ရှာဖွေပါ..."
               className="w-full bg-white border border-[#2C2420]/10 rounded-xl py-3 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B6B4F]/20 shadow-sm"

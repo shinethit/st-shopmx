@@ -412,7 +412,7 @@ export default function AssetsPage() {
       )}
 
       {/* Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 st-stats">
         {[
           { label: 'ဆိုင်ပစ္စည်း အရေအတွက်', value: stats.count, unit: 'ခု', color: 'var(--gold)' },
           { label: 'ဝယ်ဈေးစုစုပေါင်း', value: stats.totalCost.toLocaleString(), unit: 'Ks', color: 'var(--ink)' },

@@ -142,7 +142,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           style={{ backgroundColor: 'var(--bg)', borderBottom: '1px solid var(--line)' }}>
           <div className="flex items-center gap-3">
             <button onClick={() => setSidebarOpen(true)}
-              className="p-2 rounded-xl transition-colors"
+              className="st-hamburger p-2 rounded-xl transition-colors"
               style={{ color: 'var(--ink2)' }}>
               <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <line x1="3" y1="6" x2="17" y2="6"/>
