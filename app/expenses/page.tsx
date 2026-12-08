@@ -162,7 +162,13 @@ export default function ExpensesPage() {
           })}
           {filteredExpenses.length === 0 && (
             <div className="py-20 text-center font-display italic text-2xl" style={{ opacity: 0.2 }}>
-              အသုံးစရိတ်မှတ်တမ်း မရှိသေးပါ
+              {search ? (
+                <span>"{search}" နှင့်ကိုက်ညီသော အသုံးစရိတ် မတွေ့ပါ</span>
+              ) : (allExpenses || []).length === 0 ? (
+                <span>အသုံးစရိတ်မှတ်တမ်း မရှိသေးပါ</span>
+              ) : (
+                <span>အသုံးစရိတ် မတွေ့ပါ</span>
+              )}
             </div>
           )}
         </div>

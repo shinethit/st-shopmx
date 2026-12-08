@@ -519,7 +519,7 @@ export default function CoursesPage() {
             </div>
           </div>)}
           <div className="space-y-2">
-            {filteredCourses.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>သင်တန်း မရှိပါ</div>)}
+            {filteredCourses.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (<span>"{search}" နှင့်ကိုက်ညီသော သင်တန်း မတွေ့ပါ</span>) : courseList.length === 0 ? (<span>သင်တန်း မရှိပါ</span>) : (<span>သင်တန်း မတွေ့ပါ</span>)}</div>)}
             {filteredCourses.map(c => (
               <div key={String(c.id)} className="rounded-2xl border p-4 shadow-sm flex items-center gap-3" style={{ background: 'var(--card)', borderColor: 'var(--line)', opacity: c.active ? 1 : 0.55 }}>
                 <div className="flex-1 min-w-0">
@@ -588,7 +588,7 @@ export default function CoursesPage() {
             </div>
           </div>)}
           <div className="space-y-2">
-            {filteredBatches.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>အတန်းခွဲ မရှိပါ</div>)}
+            {filteredBatches.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (<span>"{search}" နှင့်ကိုက်ညီသော အတန်းခွဲ မတွေ့ပါ</span>) : batchList.length === 0 ? (<span>အတန်းခွဲ မရှိပါ</span>) : (<span>အတန်းခွဲ မတွေ့ပါ</span>)}</div>)}
             {filteredBatches.map(b => {
               const course = courseOf(String(b.courseId));
               const taken = seatsTaken.get(String(b.id)) ?? 0;
@@ -698,7 +698,7 @@ export default function CoursesPage() {
           </div>
 
           <div className="space-y-2">
-            {filteredEnrollments.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>အပ်နှံမှု မရှိပါ</div>)}
+            {filteredEnrollments.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (<span>"{search}" နှင့်ကိုက်ညီသော အပ်နှံမှု မတွေ့ပါ</span>) : enrollList.length === 0 ? (<span>အပ်နှံမှု မရှိပါ</span>) : (<span>အပ်နှံမှု မတွေ့ပါ</span>)}</div>)}
             {filteredEnrollments.map(e => {
               const remaining = Math.max(0, e.total - e.paidAmount);
               const isCancelled = e.status === 'cancelled';

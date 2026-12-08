@@ -1,23 +1,17 @@
 {
-  "version": "3.2",
-  "buildNumber": 14,
+  "version": "3.3",
+  "buildNumber": 15,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "အသုံးပြုနည်းလမ်းညွှန် (Guide) အသစ် — ဆိုင်ဖွင့်ခြင်းမှ နေ့စဉ်အသုံးပြုမှုအထိ အဆင့် ၁၅ ဆင့်၊ Sidebar မှ ဖွင့်နိုင်သည်။",
-    "ပထမအကြိမ်အသုံးပြုသူများအတွက် မျက်နှာတိုင်းတွင် လမ်းညွှန်ချက် ၄၀ ထည့်ထားသည်။",
-    "POS တွင် ပမာဏ +/− နှိပ်လျှင် ပျက်ကျခြင်း၊ ဒေတာပျောက်ခြင်း၊ SKU ထပ်ခြင်း၊ Barcode မဖြစ်မနေ ဖြစ်ခြင်းတို့ကို အရင်းခံမှ ပြင်ထားသည်။",
-    "ငွေသားအဝင်/အထွက် ကိုယ်တိုင်မှတ်တမ်းများ၊ ကုန်ကျစရိတ် ငွေပေးနည်းနှင့် လခ/သင်တန်း ငွေပေးသွင်းမှုများ Cash Session သို့ ရောက်ပြီ။",
-    "အော်ဒါ ခဏသိမ်းခြင်း (Hold/Park)၊ ရငွေ/ပြန်အမ်းငွေ ပြသခြင်းနှင့် တစ်စိတ်တစ်ပိုင်း အကြွေးပေးသွင်းခြင်း ပါလာသည်။",
-    "ဒေတာ မိတ္တူ (Backup) ထုတ်ယူနိုင်ပြီ၊ Analysis တွင် အမြတ်ခန့်မှန်းချက် ပါလာပြီး၊ Cash ပိတ်ရာတွင် ငွေစက္ကူအရေအတွက် ရေတွက်အကူ ပါလာသည်။",
-    "စာသားများကို Ks ဖြင့် တစ်သမတ်တည်း သုံးထားပြီး၊ စာမျက်နှာခေါင်းစဉ်များကို မြန်မာလို ပြောင်းထားသည်။"
+    "ရှာဖွေမှု မတွေ့လျှင် မတွေ့ဟု ပြမည် — 'မရှိသေးပါ' စာသားမှာ စာရင်း လုံးဝမရှိမှသာ ပြမည်။",
+    "ပြေစာအပါအဝင် နေရာတိုင်းတွင် ငွေကြေးကို Ks ဖြင့် တစ်သမတ်တည်း ပြမည်။",
+    "ဝယ်ဈေးနှင့် Markup ပြောင်းလျှင် ရောင်းဈေး အလိုအလျောက် မှန်ကန်စွာ ပြန်တွက်မည် — ကိုယ်တိုင် ရိုက်ထားသော ရောင်းဈေးကို မပြောင်းပါ။",
+    "ပစ္စည်းထည့်ရာတွင် သက်တမ်းကုန်ရက် အကွက်ကို အမြဲပြမည် — ဆက်တင်က Expiry ခလုတ်က သတိပေးချက်နှင့် ကော်လံကိုသာ ထိန်းချုပ်မည်။"
   ],
   "changesEn": [
-    "New in-app usage guide — 15 steps from shop setup to daily use, opened from the Sidebar.",
-    "40 inline guidance hints added across the app for first-time users.",
-    "Root-cause fixes for the POS quantity crash, disappearing data, duplicate SKUs, and the secretly-required barcode.",
-    "Manual cash movements, expense payment methods, and fee/course payments now flow into the Cash Session.",
-    "Hold/Park for orders, tendered/change display, and partial credit payments added.",
-    "Data backup export, an estimated profit view in Analysis, and a denomination counting aid for Cash close.",
-    "Consistent Ks currency labels and Burmese page headings throughout."
+    "Empty searches now say no match was found; the 'nothing yet' message appears only when a list is truly empty.",
+    "Ks is now the single currency label everywhere, including printed receipts.",
+    "Sell price now re-computes correctly from cost and markup, and a manually typed sell price is never overwritten.",
+    "The expiry-date field is now always shown in the product form; the Settings Expiry toggle still controls alerts and the column."
   ]
 }

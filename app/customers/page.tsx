@@ -168,14 +168,20 @@ export default function CustomersPage() {
       </div>
 
       {filteredCustomers.length === 0 && (
-        <div className="py-20 text-center space-y-4">
-          <div className="font-display italic text-2xl" style={{ opacity: 0.2 }}>ဝယ်သူစာရင်း မရှိသေးပါ</div>
-          <button onClick={() => { setEditingCustomer(null); setIsModalOpen(true); }}
-            className="px-6 py-3 rounded-2xl text-sm font-black uppercase tracking-widest shadow-lg"
-            style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}>
-            + ဝယ်သူအသစ် ထည့်မည်
-          </button>
-        </div>
+        search ? (
+          <div className="py-20 text-center font-display italic text-2xl" style={{ opacity: 0.2 }}>"{search}" နှင့်ကိုက်ညီသော ဝယ်သူ မတွေ့ပါ</div>
+        ) : (allCustomers || []).length === 0 ? (
+          <div className="py-20 text-center space-y-4">
+            <div className="font-display italic text-2xl" style={{ opacity: 0.2 }}>ဝယ်သူစာရင်း မရှိသေးပါ</div>
+            <button onClick={() => { setEditingCustomer(null); setIsModalOpen(true); }}
+              className="px-6 py-3 rounded-2xl text-sm font-black uppercase tracking-widest shadow-lg"
+              style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}>
+              + ဝယ်သူအသစ် ထည့်မည်
+            </button>
+          </div>
+        ) : (
+          <div className="py-20 text-center font-display italic text-2xl" style={{ opacity: 0.2 }}>ဝယ်သူ မတွေ့ပါ</div>
+        )
       )}
 
       {isModalOpen && (

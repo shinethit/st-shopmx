@@ -288,6 +288,11 @@ export default function InventoryPage() {
   const [fStock, setFStock] = useState('');
   const [fCost, setFCost] = useState('');
   const [fPrice, setFPrice] = useState('');
+  // v3.3: true only while the price shown was produced by the
+  // cost/markup autofill below — never while it was typed by
+  // hand. Cost/markup edits recompute an autofilled price; a
+  // hand-typed price is never overwritten (F30 intent kept).
+  const priceAutoFilledRef = React.useRef(false);
   const [fMarkup, setFMarkup] = useState('');
   const [fExpiry, setFExpiry] = useState('');
   const [fIsService, setFIsService] = useState(false);
@@ -375,6 +380,7 @@ export default function InventoryPage() {
   }, [allProducts]);
 
   const openModal = (product?: Product) => {
+    priceAutoFilledRef.current = false;
     if (product) {
       setEditingProduct(product);
       setFName(product.name); setFBarcode(product.barcode);
@@ -416,17 +422,32 @@ export default function InventoryPage() {
     setFCost(val);
     const cost = parseFloat(val) || 0;
     const pct = parseFloat(fMarkup !== '' ? fMarkup : String(globalMarkup)) || 0;
-    // F30: auto-fill the sell price ONLY when it is blank/0 — a
-    // hand-set price is never overwritten.
-    if (cost > 0 && (fPrice === '' || parseFloat(fPrice) === 0)) setFPrice(String(Math.ceil(cost * (1 + pct / 100))));
+    // F30 (v3.3): recompute whenever the price is blank/zero OR
+    // was itself autofilled. v3.2 froze the price at the first
+    // autofill, so a cost entered in stages kept the price of a
+    // cost prefix (1000 entered as 100 + 0 kept 130, not 1300).
+    // A hand-typed price is still never overwritten.
+    if (cost > 0 && (fPrice === '' || parseFloat(fPrice) === 0 || priceAutoFilledRef.current)) {
+      setFPrice(String(Math.ceil(cost * (1 + pct / 100))));
+      priceAutoFilledRef.current = true;
+    }
   };
   const handleMarkupChange = (val: string) => {
     setFMarkup(val);
     const cost = parseFloat(fCost) || 0;
-    if (cost > 0 && val !== '' && (fPrice === '' || parseFloat(fPrice) === 0)) setFPrice(String(Math.ceil(cost * (1 + (parseFloat(val) || 0) / 100))));
+    // Same F30 (v3.3) rule as handleCostChange: an autofilled
+    // price tracks the markup; a hand-typed price never moves.
+    if (cost > 0 && val !== '' && (fPrice === '' || parseFloat(fPrice) === 0 || priceAutoFilledRef.current)) {
+      setFPrice(String(Math.ceil(cost * (1 + (parseFloat(val) || 0) / 100))));
+      priceAutoFilledRef.current = true;
+    }
   };
   const handlePriceChange = (val: string) => {
     setFPrice(val);
+    // The user typed this price: later cost/markup edits must
+    // never overwrite it. Clearing the field leaves it blank, so
+    // the next cost/markup edit autofills again as before.
+    priceAutoFilledRef.current = false;
     const cost = parseFloat(fCost) || 0, price = parseFloat(val) || 0;
     if (cost > 0 && price > 0) setFMarkup(String(Math.round(((price - cost) / cost) * 100)));
   };
@@ -820,7 +841,13 @@ export default function InventoryPage() {
                 );
               })}
               {filteredProducts.length === 0 && (
-                <tr><td colSpan={8} className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ပစ္စည်း မရှိသေးပါ — အပေါ်က "ပစ္စည်းအသစ်ထည့်မည်" ဖြင့် ပထမပစ္စည်းကို ထည့်ပါ။ ပစ္စည်းအဝင် (VR) မှ ကိုယ်တိုင်ထည့်သွင်းမှုဖြင့်လည်း ထည့်နိုင်သည်။</td></tr>
+                <tr><td colSpan={8} className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search ? (
+                  <span>"{search}" နှင့်ကိုက်ညီသော ပစ္စည်း မတွေ့ပါ</span>
+                ) : (allProducts || []).length === 0 ? (
+                  <span>ပစ္စည်း မရှိသေးပါ — အပေါ်က "ပစ္စည်းအသစ်ထည့်မည်" ဖြင့် ပထမပစ္စည်းကို ထည့်ပါ။ ပစ္စည်းအဝင် (VR) မှ ကိုယ်တိုင်ထည့်သွင်းမှုဖြင့်လည်း ထည့်နိုင်သည်။</span>
+                ) : (
+                  <span>ပစ္စည်းမတွေ့ပါ</span>
+                )}</td></tr>
               )}
             </tbody>
           </table>
@@ -1040,16 +1067,12 @@ export default function InventoryPage() {
                   )}
                 </div>
                 )}
-                {modules.expiry ? (
                 <div className="col-span-2">
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>သက်တမ်းကုန်မည့်ရက် (ပစ္စည်းတစ်ခုလုံးအတွက် တစ်ခုတည်း — အသုတ်အလိုက် မခွဲပါ)</label>
                   <input type="date" value={fExpiry} onChange={e => setFExpiry(e.target.value)}
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
-                ) : (
-                <div className="col-span-2 text-[10px] font-bold opacity-60">သက်တမ်းကုန်ရက် ထည့်လိုလျှင် ဆက်တင် တွင် Expiry ဖွင့်ပါ။</div>
-                )}
               </div>
 
               {modules.recipe && (
@@ -1106,7 +1129,7 @@ export default function InventoryPage() {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-[9px] uppercase font-black tracking-widest" style={{ color: 'var(--ink-light)' }}>Markup %</label>
-                      <button type="button" onClick={() => { setFMarkup(''); const c = parseFloat(fCost)||0; if(c>0) setFPrice(String(Math.ceil(c*(1+globalMarkup/100)))); }}
+                      <button type="button" onClick={() => { setFMarkup(''); const c = parseFloat(fCost)||0; if(c>0) { setFPrice(String(Math.ceil(c*(1+globalMarkup/100)))); priceAutoFilledRef.current = true; } }}
                         className="text-[8px] font-black px-2 py-0.5 rounded-full" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
                         Global {globalMarkup}%
                       </button>

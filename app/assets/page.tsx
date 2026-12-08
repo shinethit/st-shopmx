@@ -554,7 +554,13 @@ export default function AssetsPage() {
           );
         })}
         {filtered.length === 0 && (
-          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဆိုင်ပစ္စည်း မရှိသေးပါ — &quot;ဆိုင်ပစ္စည်း အသစ်&quot; ဖြင့် ရေခဲသေတ္တာ၊ စင်၊ ယာဉ် စသည်တို့ကို ထည့်ပါ။</div>
+          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search ? (
+            <span>"{search}" နှင့်ကိုက်ညီသော ဆိုင်ပစ္စည်း မတွေ့ပါ</span>
+          ) : (assets || []).length === 0 ? (
+            <span>ဆိုင်ပစ္စည်း မရှိသေးပါ — &quot;ဆိုင်ပစ္စည်း အသစ်&quot; ဖြင့် ရေခဲသေတ္တာ၊ စင်၊ ယာဉ် စသည်တို့ကို ထည့်ပါ။</span>
+          ) : (
+            <span>ဆိုင်ပစ္စည်း မတွေ့ပါ</span>
+          )}</div>
         )}
       </div>
 

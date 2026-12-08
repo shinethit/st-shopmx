@@ -706,7 +706,7 @@ export default function FeesPage() {
           </div>
 
           <div className="space-y-4">
-            {billGroups.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>လခစာရင်း မရှိပါ</div>)}
+            {billGroups.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (<span>"{search}" နှင့်ကိုက်ညီသော လခစာရင်း မတွေ့ပါ</span>) : billList.length === 0 ? (<span>လခစာရင်း မရှိပါ</span>) : (<span>လခစာရင်း မတွေ့ပါ</span>)}</div>)}
             {billGroups.map(g => (
               <div key={g.key} className="space-y-2">
                 <div className="flex items-center justify-between gap-3">
@@ -805,7 +805,7 @@ export default function FeesPage() {
             </div>
           </div>)}
           <div className="space-y-2">
-            {filteredStudents.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ကျောင်းသား မရှိပါ</div>)}
+            {filteredStudents.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (<span>"{search}" နှင့်ကိုက်ညီသော ကျောင်းသား မတွေ့ပါ</span>) : studentList.length === 0 ? (<span>ကျောင်းသား မရှိပါ</span>) : (<span>ကျောင်းသား မတွေ့ပါ</span>)}</div>)}
             {filteredStudents.map(s => (
               <div key={String(s.id)} className="rounded-2xl border p-4 shadow-sm flex items-center gap-3" style={{ background: 'var(--card)', borderColor: 'var(--line)', opacity: s.active ? 1 : 0.55 }}>
                 <div className="flex-1 min-w-0">
@@ -864,7 +864,13 @@ export default function FeesPage() {
             </div>
           </div>)}
           <div className="space-y-2">
-            {filteredPlans.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>လခပုံစံ မရှိပါ — အထက်က ခလုတ်ဖြင့် အရင်ထည့်ပါ။</div>)}
+            {filteredPlans.length === 0 && (<div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (
+              <span>"{search}" နှင့်ကိုက်ညီသော လခပုံစံ မတွေ့ပါ</span>
+            ) : planList.length === 0 ? (
+              <span>လခပုံစံ မရှိပါ — အထက်က ခလုတ်ဖြင့် အရင်ထည့်ပါ။</span>
+            ) : (
+              <span>လခပုံစံ မတွေ့ပါ</span>
+            )}</div>)}
             {filteredPlans.map(p => (
               <div key={String(p.id)} className="rounded-2xl border p-4 shadow-sm flex items-center gap-3" style={{ background: 'var(--card)', borderColor: 'var(--line)', opacity: p.active ? 1 : 0.55 }}>
                 <div className="flex-1 min-w-0">

@@ -354,7 +354,7 @@ export default function CreditsPage() {
 
       {/* List */}
       <div className="space-y-3">
-        {credits.length === 0 && <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{tab === 'sale' ? (creditSearch ? 'ရှာဖွေမှု မတွေ့ပါ' : 'အကြွေးရောင်းမှာ POS တွင် အကြွေးဖြင့် ရောင်းမှသာ ပေါ်လာမည်') : 'အဝယ်အကြွေး မရှိသေးပါ'}</div>}
+        {credits.length === 0 && <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{creditSearch ? 'ရှာဖွေမှု မတွေ့ပါ' : activeList.length === 0 ? (tab === 'sale' ? 'အကြွေးရောင်းမှာ POS တွင် အကြွေးဖြင့် ရောင်းမှသာ ပေါ်လာမည်' : 'အဝယ်အကြွေး မရှိသေးပါ') : 'မတွေ့ပါ'}</div>}
         {credits.map(credit => {
           const remaining = credit.total - credit.paidAmount;
           const payments = getPayments(credit.id!);

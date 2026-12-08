@@ -184,7 +184,13 @@ export default function QuotationsPage() {
 
       <div className="space-y-2">
         {filtered.length === 0 && (
-          <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>ဈေးနှုန်းစာရင်း မရှိပါ — POS တွင် ပစ္စည်းထည့်၍ ဈေးနှုန်းစာရင်း ထုတ်နိုင်သည်။</div>
+          <div className="py-12 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search.trim() ? (
+            <span>"{search}" နှင့်ကိုက်ညီသော ဈေးနှုန်းစာရင်း မတွေ့ပါ</span>
+          ) : (quotations || []).length === 0 ? (
+            <span>ဈေးနှုန်းစာရင်း မရှိပါ — POS တွင် ပစ္စည်းထည့်၍ ဈေးနှုန်းစာရင်း ထုတ်နိုင်သည်။</span>
+          ) : (
+            <span>ဈေးနှုန်းစာရင်း မတွေ့ပါ</span>
+          )}</div>
         )}
         {filtered.map(q => {
           const eff = effectiveStatus(q);

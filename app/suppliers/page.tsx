@@ -410,7 +410,13 @@ export default function SuppliersPage() {
           </div>
         ))}
         {filtered.length === 0 && (
-          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>Supplier မရှိသေးပါ</div>
+          <div className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>{search ? (
+            <span>"{search}" နှင့်ကိုက်ညီသော Supplier မတွေ့ပါ</span>
+          ) : (suppliers || []).length === 0 ? (
+            <span>Supplier မရှိသေးပါ</span>
+          ) : (
+            <span>Supplier မတွေ့ပါ</span>
+          )}</div>
         )}
       </div>
 

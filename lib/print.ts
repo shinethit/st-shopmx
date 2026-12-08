@@ -289,12 +289,12 @@ function saleItemLines(items: SaleItem[]): PrintRow[] {
   for (const i of items) {
     rows.push({
       label: i.name + ' ×' + formatQty(i.quantity),
-      value: i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' MMK',
+      value: i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' Ks',
     });
     for (const m of i.modifiers ?? []) {
       rows.push({
         label: '  + ' + m.optionName,
-        value: m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' MMK' : 'ပါဝင်',
+        value: m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' Ks' : 'ပါဝင်',
         sub: true,
       });
     }
@@ -363,33 +363,33 @@ export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): Print
   }
   doc.itemLines = saleItemLines(args.items);
   doc.totalLines = [
-    { label: 'အသားတင်:', value: args.subtotal.toLocaleString() + ' MMK' },
+    { label: 'အသားတင်:', value: args.subtotal.toLocaleString() + ' Ks' },
   ];
   if (args.discountAmount > 0) {
-    doc.totalLines.push({ label: 'လျှော့စျေး:', value: '-' + args.discountAmount.toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'လျှော့စျေး:', value: '-' + args.discountAmount.toLocaleString() + ' Ks' });
   }
   if (args.taxAmount && args.taxAmount > 0) {
-    doc.totalLines.push({ label: 'အခွန်:', value: args.taxAmount.toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'အခွန်:', value: args.taxAmount.toLocaleString() + ' Ks' });
   }
   if (args.pointsRedeemed > 0) {
     // v2.7: the redeem value is a setting, read here (one of the
     // three former hardcoded-10 sites). Old rows have no stored
     // redeem value, so reprints use the current setting.
     const redeemValue = (settings.pointsRedeemValue ?? 10) > 0 ? (settings.pointsRedeemValue ?? 10) : 10;
-    doc.totalLines.push({ label: 'မှတ်ကြေး:', value: '-' + (args.pointsRedeemed * redeemValue).toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'မှတ်ကြေး:', value: '-' + (args.pointsRedeemed * redeemValue).toLocaleString() + ' Ks' });
   }
-  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: args.total.toLocaleString() + ' MMK', bold: true, breakBefore: true });
+  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: args.total.toLocaleString() + ' Ks', bold: true, breakBefore: true });
   if (typeof args.tenderedAmount === 'number') {
-    doc.totalLines.push({ label: 'ရငွေ:', value: args.tenderedAmount.toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'ရငွေ:', value: args.tenderedAmount.toLocaleString() + ' Ks' });
     if (typeof args.changeAmount === 'number') {
-      doc.totalLines.push({ label: 'ပြန်အမ်းငွေ:', value: args.changeAmount.toLocaleString() + ' MMK' });
+      doc.totalLines.push({ label: 'ပြန်အမ်းငွေ:', value: args.changeAmount.toLocaleString() + ' Ks' });
     }
   }
   doc.postTotals = [
     { label: 'ငွေပေး:', value: typeof args.creditRemaining === 'number' ? 'အကြွေး' : paymentLabel(args.paymentMethod, settings, args.kpayPhone) },
   ];
   if (typeof args.creditRemaining === 'number') {
-    doc.postTotals.push({ label: 'အကြွေး — ပေးရန် ကျန်ငွေ:', value: args.creditRemaining.toLocaleString() + ' MMK', bold: true });
+    doc.postTotals.push({ label: 'အကြွေး — ပေးရန် ကျန်ငွေ:', value: args.creditRemaining.toLocaleString() + ' Ks', bold: true });
   }
   if (args.pointsEarned > 0) {
     doc.centerLines.push({ text: 'ရရှိသောအမှတ်: +' + args.pointsEarned });
@@ -453,12 +453,12 @@ export function buildQuotationDoc(q: Quotation, settings: AppSettings): PrintDoc
   for (const i of q.items) {
     doc.itemLines.push({
       label: i.name + ' ×' + formatQty(i.quantity),
-      value: i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' MMK',
+      value: i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' Ks',
     });
     for (const m of i.modifiers ?? []) {
       doc.itemLines.push({
         label: '  + ' + m.optionName,
-        value: m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' MMK' : 'ပါဝင်',
+        value: m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' Ks' : 'ပါဝင်',
         sub: true,
       });
     }
@@ -471,15 +471,15 @@ export function buildQuotationDoc(q: Quotation, settings: AppSettings): PrintDoc
     }
   }
   doc.totalLines = [
-    { label: 'အသားတင်:', value: q.subtotal.toLocaleString() + ' MMK' },
+    { label: 'အသားတင်:', value: q.subtotal.toLocaleString() + ' Ks' },
   ];
   if (q.discountAmount > 0) {
-    doc.totalLines.push({ label: 'လျှော့စျေး:', value: '-' + q.discountAmount.toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'လျှော့စျေး:', value: '-' + q.discountAmount.toLocaleString() + ' Ks' });
   }
   if (q.taxAmount && q.taxAmount > 0) {
-    doc.totalLines.push({ label: 'အခွန်:', value: q.taxAmount.toLocaleString() + ' MMK' });
+    doc.totalLines.push({ label: 'အခွန်:', value: q.taxAmount.toLocaleString() + ' Ks' });
   }
-  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: q.total.toLocaleString() + ' MMK', bold: true, breakBefore: true });
+  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: q.total.toLocaleString() + ' Ks', bold: true, breakBefore: true });
   doc.centerLines.push({ text: 'ဤဈေးနှုန်း ' + format(q.validUntil, 'dd/MM/yyyy') + ' အထိ အတည်ဖြစ်သည်', breakBefore: true });
   if (q.notes) {
     doc.centerLines.push({ text: q.notes });
@@ -513,17 +513,17 @@ export function buildEodDoc(date: Date, totals: EodTotals, settings: AppSettings
   doc.sections = [
     {
       rows: [
-        { label: 'ငွေသား:', value: totals.cash.toLocaleString() + ' MMK' },
-        { label: 'KPay:', value: totals.kpay.toLocaleString() + ' MMK' },
-        { label: 'Card:', value: totals.card.toLocaleString() + ' MMK' },
+        { label: 'ငွေသား:', value: totals.cash.toLocaleString() + ' Ks' },
+        { label: 'KPay:', value: totals.kpay.toLocaleString() + ' Ks' },
+        { label: 'Card:', value: totals.card.toLocaleString() + ' Ks' },
       ],
     },
     {
       rows: [
-        { label: 'စုစုပေါင်း:', value: totals.total.toLocaleString() + ' MMK', bold: true },
+        { label: 'စုစုပေါင်း:', value: totals.total.toLocaleString() + ' Ks', bold: true },
         { label: 'အရောင်းကြိမ်:', value: totals.txCount + ' ကြိမ်' },
-        { label: 'ပျမ်းမျှ:', value: totals.avgTx.toLocaleString() + ' MMK' },
-        { label: 'အကြွေးရောင်း:', value: (totals.creditsTotal ?? 0).toLocaleString() + ' MMK' },
+        { label: 'ပျမ်းမျှ:', value: totals.avgTx.toLocaleString() + ' Ks' },
+        { label: 'အကြွေးရောင်း:', value: (totals.creditsTotal ?? 0).toLocaleString() + ' Ks' },
       ],
     },
     { rows: staffRows },
@@ -638,27 +638,27 @@ export function buildFeeDoc(bill: FeeBill, payments: FeePayment[], settings: App
     doc.metaLines.push({ label: 'ပေးရမည့်ရက်:', value: format(bill.dueDate, 'dd/MM/yyyy') });
   }
   doc.totalLines = [
-    { label: 'လခပမာဏ:', value: bill.amount.toLocaleString() + ' MMK' },
+    { label: 'လခပမာဏ:', value: bill.amount.toLocaleString() + ' Ks' },
   ];
   if (bill.discountAmount > 0) {
     doc.totalLines.push({
       label: 'လျှော့စျေး:',
-      value: '-' + bill.discountAmount.toLocaleString() + ' MMK' + (bill.discountReason ? ' (' + bill.discountReason + ')' : ''),
+      value: '-' + bill.discountAmount.toLocaleString() + ' Ks' + (bill.discountReason ? ' (' + bill.discountReason + ')' : ''),
     });
   }
-  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: bill.total.toLocaleString() + ' MMK', bold: true });
+  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: bill.total.toLocaleString() + ' Ks', bold: true });
   const sorted = [...payments].sort(function (a, b) { return a.createdAt - b.createdAt; });
   const latest = sorted[sorted.length - 1];
   doc.sections = [
     {
       rows: sorted.map(function (p) {
-        return { label: format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabelForPrint(p.method), value: p.amount.toLocaleString() + ' MMK' };
+        return { label: format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabelForPrint(p.method), value: p.amount.toLocaleString() + ' Ks' };
       }),
     },
   ];
   doc.postTotals = [
-    { label: 'ပေးပြီး:', value: bill.paidAmount.toLocaleString() + ' MMK' },
-    { label: 'ကျန်ရှိသော', value: Math.max(0, bill.total - bill.paidAmount).toLocaleString() + ' MMK', bold: true },
+    { label: 'ပေးပြီး:', value: bill.paidAmount.toLocaleString() + ' Ks' },
+    { label: 'ကျန်ရှိသော', value: Math.max(0, bill.total - bill.paidAmount).toLocaleString() + ' Ks', bold: true },
   ];
   if (latest) {
     doc.postTotals.push({ label: 'နောက်ဆုံး ငွေပေးပုံ:', value: methodLabelForPrint(latest.method) });
@@ -687,27 +687,27 @@ export function buildEnrollmentDoc(enr: Enrollment, payments: FeePayment[], sche
   }
   doc.metaLines.push({ label: 'သင်ယူသူ:', value: enr.name + (enr.phone ? ' · ' + enr.phone : '') });
   doc.totalLines = [
-    { label: 'သင်တန်းကြေး:', value: (enr.total + enr.discountAmount).toLocaleString() + ' MMK' },
+    { label: 'သင်တန်းကြေး:', value: (enr.total + enr.discountAmount).toLocaleString() + ' Ks' },
   ];
   if (enr.discountAmount > 0) {
     doc.totalLines.push({
       label: 'လျှော့စျေး:',
-      value: '-' + enr.discountAmount.toLocaleString() + ' MMK' + (enr.discountReason ? ' (' + enr.discountReason + ')' : ''),
+      value: '-' + enr.discountAmount.toLocaleString() + ' Ks' + (enr.discountReason ? ' (' + enr.discountReason + ')' : ''),
     });
   }
-  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: enr.total.toLocaleString() + ' MMK', bold: true });
+  doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: enr.total.toLocaleString() + ' Ks', bold: true });
   const sorted = [...payments].sort(function (a, b) { return a.createdAt - b.createdAt; });
   const latest = sorted[sorted.length - 1];
   doc.sections = [
     {
       rows: sorted.map(function (p) {
-        return { label: format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabelForPrint(p.method), value: p.amount.toLocaleString() + ' MMK' };
+        return { label: format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabelForPrint(p.method), value: p.amount.toLocaleString() + ' Ks' };
       }),
     },
   ];
   doc.postTotals = [
-    { label: 'ပေးပြီး:', value: enr.paidAmount.toLocaleString() + ' MMK' },
-    { label: 'ကျန်ရှိသော', value: Math.max(0, enr.total - enr.paidAmount).toLocaleString() + ' MMK', bold: true },
+    { label: 'ပေးပြီး:', value: enr.paidAmount.toLocaleString() + ' Ks' },
+    { label: 'ကျန်ရှိသော', value: Math.max(0, enr.total - enr.paidAmount).toLocaleString() + ' Ks', bold: true },
   ];
   if (latest) {
     doc.postTotals.push({ label: 'နောက်ဆုံး ငွေပေးပုံ:', value: methodLabelForPrint(latest.method) });
@@ -727,7 +727,7 @@ export function buildSampleReceiptDoc(settings: AppSettings, username: string): 
     { label: 'Another Item × 1', value: '1,500' },
   ];
   doc.totalLines = [
-    { label: 'ကျသင့်ငွေ', value: '5,500 MMK', bold: true },
+    { label: 'ကျသင့်ငွေ', value: '5,500 Ks', bold: true },
   ];
   doc.postTotals = [
     { label: 'ငွေပေး', value: 'ငွေသား' },
@@ -1450,7 +1450,7 @@ export function buildRefundDoc(args: RefundArgs, settings: AppSettings): PrintDo
   }
   doc.itemLines = saleItemLines(args.items);
   doc.totalLines = [
-    { label: args.totalLabel ?? 'ပြန်အမ်းငွေ', value: args.refundTotal.toLocaleString() + ' MMK', bold: true },
+    { label: args.totalLabel ?? 'ပြန်အမ်းငွေ', value: args.refundTotal.toLocaleString() + ' Ks', bold: true },
   ];
   doc.postTotals = [
     { label: 'ပြန်အမ်းနည်း:', value: methodLabelForPrint(args.refundMethod) },
@@ -1533,7 +1533,7 @@ export function buildVarianceDoc(take: StockTake, lines: StockTakeLine[], settin
         const signed = (variance > 0 ? '+' : '') + formatQty(variance);
         return {
           label: l.productName + ' — ' + formatQty(l.systemQty) + ' → ' + formatQty(counted),
-          value: showValues ? signed + ' · ' + (Math.abs(variance) * l.costAtTake).toLocaleString() + ' MMK' : signed,
+          value: showValues ? signed + ' · ' + (Math.abs(variance) * l.costAtTake).toLocaleString() + ' Ks' : signed,
         };
       }),
     },
@@ -1542,7 +1542,7 @@ export function buildVarianceDoc(take: StockTake, lines: StockTakeLine[], settin
     { label: 'ကွာခြားမှု လိုင်းပေါင်း', value: String(varianceCount) },
   ];
   if (showValues) {
-    doc.totalLines.push({ label: 'ကွာခြားမှု စုစုပေါင်း တန်ဖိုး', value: take.totalVarianceValue.toLocaleString() + ' MMK', bold: true });
+    doc.totalLines.push({ label: 'ကွာခြားမှု စုစုပေါင်း တန်ဖိုး', value: take.totalVarianceValue.toLocaleString() + ' Ks', bold: true });
   }
   doc.centerLines = [
     { text: 'ကွာခြားမှုမရှိ ' + zeroCount + ' လိုင်း', breakBefore: true },
