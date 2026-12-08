@@ -1,15 +1,15 @@
 {
-  "version": "3.4",
-  "buildNumber": 16,
+  "version": "3.5",
+  "buildNumber": 17,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ဖုန်း (၃၉၀px) တွင် စာမျက်နှာများ ဘေးတိုက် ရွေ့စရာ မလိုတော့ဘဲ Modal များနှင့် စာရင်းများ မျက်နှာပြင်အတွင်း အံဝင်အောင် ပြင်ထားသည်။",
-    "POS တွင် ရှာဖွေသည့်အကွက် ကျဉ်းသွားခြင်း၊ စုစုပေါင်းနှင့် ငွေချေ/အကြွေး ခလုတ်များကို ဖုန်းတွင် နှိပ်ရလွယ်ကူအောင် ပြင်ထားသည်။",
-    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ တွက်ချက်မှုများ အတိုင်းဖြစ်သည်။"
+    "Analysis တွင် အရှုံးအမြတ် ညီမျှသည့် အမှတ် (Break-even) ကတ် အသစ်ထည့်ထားသည် — ရောက်ရမည့် ရောင်းရငွေ၊ ရောက်ရှိမှုနှင့် လုံခြုံမှု အတိုင်းအတာကို ပြမည်။",
+    "တစ်လ ပုံသေကုန်ကျစရိတ် (ဆိုင်ငှားခ၊ လစာ) ကို ကတ်ပေါ်တွင်ပင် ထည့်နိုင်/ပြင်နိုင်သည် — ကုန်ကျစရိတ်ကို အမြတ်ခန့်မှန်းကတ်နှင့် အတူတူ လက်ရှိ ဝယ်ဈေးဖြင့် ခန့်မှန်းတွက်သည်။",
+    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ အခြားကတ်များ အတိုင်းဖြစ်သည်။"
   ],
   "changesEn": [
-    "On phones (390px) pages no longer scroll sideways, and modals and lists fit inside the viewport.",
-    "In POS the search field, totals, and Pay/Credit buttons are easier to tap on a phone.",
-    "Desktop is unchanged — same colours, labels, routes, and calculations."
+    "Analysis now has a break-even card showing the revenue needed to break even, progress toward it, and the margin of safety.",
+    "Monthly fixed costs (rent, salaries) can be entered and edited on the card itself; costs are estimated from current purchase prices, exactly like the profit-estimate card.",
+    "Desktop is unchanged — same colours, labels, routes, and other cards."
   ]
 }

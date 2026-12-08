@@ -1,8 +1,8 @@
 // Shine Thit Shop Management service worker. Plain, dependency-free: no Workbox,
 // no Vite assets. APP_VERSION must change on every release so the
 // browser detects a new worker by byte comparison.
-var APP_VERSION = 'v3.4';
-var CACHE_NAME = 'st-pos-v3.4';
+var APP_VERSION = 'v3.5';
+var CACHE_NAME = 'st-pos-v3.5';
 
 var PRECACHE_URLS = [
   '/',

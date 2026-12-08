@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
-import { db } from '@/lib/db';
+import React, { useState, useMemo, useEffect } from 'react';
+import { db, saveSettings } from '@/lib/db';
 import { printEodReport } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
@@ -390,6 +390,82 @@ export default function AnalysisPage() {
     });
     return { revenue, cost, profit: revenue - cost };
   }, [sales, products, canViewCosts]);
+
+  // ── Break-even (v3.5) ──────────────────────────────────────
+  // The fixed-cost figure lives on the settings row (see
+  // lib/db.ts: AppSettings.monthlyFixedCost). The raw row is
+  // read live so a value saved on another device arrives
+  // through sync; an old row without the field reads as 0,
+  // which is the "not entered" state.
+  const settingsRow = useLiveQuery(() => db.settings.toCollection().first());
+  const rawFixedCost = settingsRow?.monthlyFixedCost;
+  const monthlyFixedCost = typeof rawFixedCost === 'number' && Number.isFinite(rawFixedCost) && rawFixedCost > 0 ? rawFixedCost : 0;
+  // Editing the figure is a settings write, so it follows
+  // the Settings privilege boundary: admin, or
+  // manage_users (the same permission the /settings route
+  // requires). Viewing the card needs only view_costs,
+  // exactly like the profit card.
+  const canEditFixedCost = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('manage_users');
+  const [fixedCostDraft, setFixedCostDraft] = useState('');
+  useEffect(() => {
+    setFixedCostDraft(monthlyFixedCost > 0 ? String(monthlyFixedCost) : '');
+  }, [monthlyFixedCost]);
+  const saveFixedCost = async () => {
+    const text = fixedCostDraft.replace(/[,\s]/g, '');
+    const parsed = text === '' ? 0 : Number(text);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setFixedCostDraft(monthlyFixedCost > 0 ? String(monthlyFixedCost) : '');
+      return;
+    }
+    const value = Math.round(parsed);
+    if (value === monthlyFixedCost) return;
+    await saveSettings({ monthlyFixedCost: value });
+  };
+  const breakEven = useMemo(() => {
+    if (!canViewCosts || !profitEstimate) return null;
+    const revenue = profitEstimate.revenue;
+    const variableCost = profitEstimate.cost;
+    const contribution = revenue - variableCost;
+    const now = new Date();
+    const daysInMonth = endOfMonth(now).getDate();
+    let daysInPeriod = daysInMonth;
+    if (dateRange === 'today') {
+      daysInPeriod = 1;
+    } else if (dateRange === 'week') {
+      const weekStart = startOfWeek(now, { weekStartsOn: 1 });
+      daysInPeriod = Math.min(7, Math.max(1, Math.floor((startOfDay(now).getTime() - weekStart.getTime()) / 86400000) + 1));
+    }
+    const periodFixedCost = dateRange === 'month' ? monthlyFixedCost : monthlyFixedCost * daysInPeriod / daysInMonth;
+    if (monthlyFixedCost <= 0) {
+      return { state: 'no-fixed' as const, revenue, variableCost, contribution, daysInPeriod, daysInMonth, periodFixedCost, bep: null, progressPct: null, marginPct: null, shortfall: null, reached: false, projectedDate: null };
+    }
+    if (revenue <= 0) {
+      return { state: 'no-sales' as const, revenue, variableCost, contribution, daysInPeriod, daysInMonth, periodFixedCost, bep: null, progressPct: null, marginPct: null, shortfall: null, reached: false, projectedDate: null };
+    }
+    if (contribution <= 0) {
+      return { state: 'no-break-even' as const, revenue, variableCost, contribution, daysInPeriod, daysInMonth, periodFixedCost, bep: null, progressPct: null, marginPct: null, shortfall: null, reached: false, projectedDate: null };
+    }
+    const marginRatio = contribution / revenue;
+    const bep = periodFixedCost / marginRatio;
+    const progressPct = Math.round((revenue / bep) * 100);
+    const marginPct = Math.round(((revenue - bep) / revenue) * 100);
+    const reached = revenue >= bep;
+    const shortfall = reached ? 0 : bep - revenue;
+    let projectedDate: Date | null = null;
+    if (dateRange === 'month' && !reached) {
+      const monthStart = startOfMonth(now).getTime();
+      const elapsedDays = Math.floor((startOfDay(now).getTime() - monthStart) / 86400000) + 1;
+      const dailyPace = revenue / elapsedDays;
+      if (dailyPace > 0) {
+        const daysNeeded = Math.ceil(bep / dailyPace);
+        projectedDate = new Date(monthStart + (daysNeeded - 1) * 86400000);
+      }
+    }
+    return { state: 'ok' as const, revenue, variableCost, contribution, daysInPeriod, daysInMonth, periodFixedCost, bep, progressPct, marginPct, shortfall, reached, projectedDate };
+  }, [canViewCosts, profitEstimate, dateRange, monthlyFixedCost]);
+  const fixedCostDraftText = fixedCostDraft.replace(/[,\s]/g, '');
+  const fixedCostDraftNum = fixedCostDraftText === '' ? 0 : Number(fixedCostDraftText);
+  const fixedCostDraftValid = Number.isFinite(fixedCostDraftNum) && fixedCostDraftNum >= 0;
   const avgTx = normalSales.length > 0 ? Math.round(totalRevenue / normalSales.length) : 0;
 
   const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
@@ -474,6 +550,110 @@ export default function AnalysisPage() {
                   <div>ကုန်ကျစရိတ် {profitEstimate.cost.toLocaleString()} Ks</div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {canViewCosts && breakEven && (
+            <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+              <div className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-1">အရှုံးအမြတ် ညီမျှသည့် အမှတ် (ရွေးထားသော ကာလ)</div>
+              {breakEven.state === 'no-fixed' && (
+                <p className="text-xs font-bold opacity-60">ပုံသေကုန်ကျစရိတ် မထည့်ရသေးပါ — ဆိုင်ငှားခ၊ လစာ စသည့် တစ်လလျှင် ပေးရသော ကုန်ကျစရိတ် စုစုပေါင်းကို အောက်တွင် ထည့်မှ အရှုံးအမြတ် ညီမျှသည့် အမှတ်ကို တွက်နိုင်မည်။</p>
+              )}
+              {breakEven.state === 'no-sales' && (
+                <div className="space-y-1">
+                  <p className="text-xs font-bold opacity-60">ဤကာလတွင် အသားတင် ရောင်းရငွေ မရှိပါ — ရောင်းမှု မရှိသေးခြင်း သို့မဟုတ် ပြန်အမ်းငွေ များနေခြင်း ဖြစ်နိုင်ပါသည်။</p>
+                  <p className="text-xs font-bold opacity-60">ဤကာလ ပုံသေကုန်ကျစရိတ် {Math.round(breakEven.periodFixedCost).toLocaleString()} Ks</p>
+                </div>
+              )}
+              {breakEven.state === 'no-break-even' && (
+                <div className="space-y-1">
+                  <p className="text-xs font-bold opacity-60">လက်ရှိ ဈေးနှုန်းနှင့် ကုန်ကျစရိတ်ဖြင့် အရှုံးအမြတ် ညီမျှသည့် အမှတ် မရှိပါ — ရောင်းရငွေ ထက် ကုန်ကျစရိတ် များနေပါသည်။</p>
+                  <div className="flex items-center justify-between gap-3 text-xs font-bold opacity-60">
+                    <span>ရောင်းရငွေ</span>
+                    <span className="font-mono">{breakEven.revenue.toLocaleString()} Ks</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 text-xs font-bold opacity-60">
+                    <span>ကုန်ကျစရိတ် (ခန့်မှန်း)</span>
+                    <span className="font-mono">{breakEven.variableCost.toLocaleString()} Ks</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 text-xs font-bold opacity-60">
+                    <span>ပံ့ပိုးမှု</span>
+                    <span className="font-mono">{breakEven.contribution.toLocaleString()} Ks</span>
+                  </div>
+                </div>
+              )}
+              {breakEven.state === 'ok' && breakEven.bep !== null && breakEven.progressPct !== null && breakEven.marginPct !== null && (
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-1">လိုအပ်သော ရောင်းရငွေ</div>
+                      <div className="font-mono font-black text-2xl text-[#2C2420]">{Math.round(breakEven.bep).toLocaleString()} <span className="text-sm">Ks</span></div>
+                      {dateRange === 'month' ? (
+                        <div className="text-[9px] font-bold mt-1 opacity-50">တစ်လ ပုံသေကုန်ကျစရိတ် {monthlyFixedCost.toLocaleString()} Ks</div>
+                      ) : (
+                        <div className="text-[9px] font-bold mt-1 opacity-50">ဤကာလ ပုံသေကုန်ကျစရိတ် {Math.round(breakEven.periodFixedCost).toLocaleString()} Ks · တစ်လ {monthlyFixedCost.toLocaleString()} Ks × {breakEven.daysInPeriod} ရက် / {breakEven.daysInMonth} ရက်</div>
+                      )}
+                    </div>
+                    <div className="text-left sm:text-right text-xs font-bold opacity-60 space-y-0.5">
+                      <div>ရောင်းရငွေ {breakEven.revenue.toLocaleString()} Ks</div>
+                      <div>ကုန်ကျစရိတ် (ခန့်မှန်း) {breakEven.variableCost.toLocaleString()} Ks</div>
+                      <div>ပံ့ပိုးမှု {breakEven.contribution.toLocaleString()} Ks ({Math.round((breakEven.contribution / breakEven.revenue) * 100)}%)</div>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] font-black mb-1">
+                      <span>ရောက်ရှိမှု</span>
+                      <span>{breakEven.progressPct}%</span>
+                    </div>
+                    <div className="h-2 rounded-full overflow-hidden bg-[#2C2420]/10">
+                      <div className="h-full rounded-full bg-[#8B6B4F]" style={{ width: Math.min(100, Math.max(0, breakEven.progressPct)) + '%' }} />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-3 text-xs font-bold opacity-60">
+                      <span>လုံခြုံမှု အတိုင်းအတာ</span>
+                      <span className="font-mono">{breakEven.marginPct}%</span>
+                    </div>
+                    {!breakEven.reached && breakEven.shortfall !== null && (
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold opacity-60">
+                        <span>လိုအပ်နေသေးသော ရောင်းရငွေ</span>
+                        <span className="font-mono">{Math.round(breakEven.shortfall).toLocaleString()} Ks</span>
+                      </div>
+                    )}
+                  </div>
+                  {breakEven.reached ? (
+                    <p className="text-[11px] font-bold opacity-60">အရှုံးအမြတ် ညီမျှသည့် အမှတ်ကို ရောက်ရှိနေပါပြီ။</p>
+                  ) : dateRange === 'month' && breakEven.projectedDate ? (
+                    <p className="text-[11px] font-bold opacity-60">{format(breakEven.projectedDate, 'dd/MM/yyyy')} ခန့်တွင် ညီမျှမည် — ယခုအရှိန်အတိုင်း ခန့်မှန်းထားခြင်းသာ ဖြစ်သည်။</p>
+                  ) : null}
+                </div>
+              )}
+              <div className="mt-4 pt-4 border-t border-[#2C2420]/5 space-y-2">
+                <label className="text-[9px] font-black uppercase tracking-widest opacity-40">တစ်လ ပုံသေကုန်ကျစရိတ် (Ks/လ)</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text" inputMode="numeric" pattern="[0-9]*"
+                    value={fixedCostDraft}
+                    disabled={!canEditFixedCost}
+                    onChange={e => setFixedCostDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.currentTarget.blur(); void saveFixedCost(); } }}
+                    placeholder="ဥပမာ 500000"
+                    className="min-w-0 flex-1 bg-white border border-[#2C2420]/10 rounded-xl py-2 px-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#8B6B4F]/20 disabled:opacity-40"
+                  />
+                  <button
+                    onClick={() => void saveFixedCost()}
+                    disabled={!canEditFixedCost || !fixedCostDraftValid || Math.round(fixedCostDraftNum) === monthlyFixedCost}
+                    className="px-3 py-2 bg-[#2C2420] text-[#FDFCF8] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors disabled:opacity-40 shrink-0"
+                  >
+                    သိမ်းမည်
+                  </button>
+                </div>
+                <p className="text-[9px] font-bold opacity-50">ဆိုင်ငှားခ၊ လစာ စသည့် ရောင်းအားနှင့် မပြောင်းသော ကုန်ကျစရိတ်များ။</p>
+                {!canEditFixedCost && (
+                  <p className="text-[9px] font-bold opacity-50">ပြင်ရန် Admin ခွင့်ပြုချက် လိုအပ်ပါသည်။</p>
+                )}
+              </div>
+              <div className="text-[9px] font-bold mt-3 opacity-50">ခန့်မှန်းခြေ — ကုန်ကျစရိတ်ကို လက်ရှိ ဝယ်ဈေးဖြင့် တွက်သည် (အမြတ်ခန့်မှန်းကတ်နှင့် အတူတူ)။</div>
             </div>
           )}
 

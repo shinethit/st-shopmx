@@ -660,6 +660,13 @@ export interface AppSettings {
   // Absent on pre-v2.3 rows: getSettings() merges DEFAULT_SETTINGS.
   // The one-time detection reads the RAW row, never this merge.
   modules?: ShopModules;
+  // Monthly fixed cost (Ks/month) for the Analysis break-even
+  // card (v3.5): rent, salaries and other costs that do not
+  // change with sales. Optional, like modules: absent on
+  // pre-v3.5 rows, where getSettings() merges the default 0.
+  // 0 means "not entered" — the card prompts instead of
+  // computing from an invented or zero fixed cost.
+  monthlyFixedCost?: number;
   receiptFooter: string;     // custom footer text e.g. "ကျေးဇူးတင်ပါသည်"
   // Sync
   // Business rules
@@ -1195,6 +1202,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // in the AppLayout gate (lib/modules.ts). Must match the inline
   // all-false literal there; db.ts must NOT import lib/modules.ts.
   modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false, loyalty: false, stocktake: false },
+  // Break-even fixed cost (v3.5): 0 = not entered.
+  monthlyFixedCost: 0,
 };
 
 export async function saveSettings(updates: Partial<AppSettings>): Promise<void> {
