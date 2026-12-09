@@ -232,6 +232,12 @@ html.dark .sticky { background-color: var(--bg) !important; border-color: var(--
   .st-stack-480 > * { min-width: 0; }
   .st-stats .text-xl, .st-stats .text-2xl { font-size: 17px; }
   .dashboard-stat-strip .text-2xl { font-size: 20px; }
+  /* Inventory scroll affordance (v3.6, phones only): the hint
+     above the table shows only here (the Tailwind hidden class
+     hides it everywhere else), and the table scroll wrapper
+     fades its right edge so the sideways scroll is visible. */
+  .st-inv-scroll-hint { display: flex !important; }
+  .st-inv-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); }
 }
 
 button, a, [class*="transition"] {

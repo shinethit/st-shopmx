@@ -1,15 +1,15 @@
 {
-  "version": "3.5",
-  "buildNumber": 17,
+  "version": "3.6",
+  "buildNumber": 18,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "Analysis တွင် အရှုံးအမြတ် ညီမျှသည့် အမှတ် (Break-even) ကတ် အသစ်ထည့်ထားသည် — ရောက်ရမည့် ရောင်းရငွေ၊ ရောက်ရှိမှုနှင့် လုံခြုံမှု အတိုင်းအတာကို ပြမည်။",
-    "တစ်လ ပုံသေကုန်ကျစရိတ် (ဆိုင်ငှားခ၊ လစာ) ကို ကတ်ပေါ်တွင်ပင် ထည့်နိုင်/ပြင်နိုင်သည် — ကုန်ကျစရိတ်ကို အမြတ်ခန့်မှန်းကတ်နှင့် အတူတူ လက်ရှိ ဝယ်ဈေးဖြင့် ခန့်မှန်းတွက်သည်။",
-    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ အခြားကတ်များ အတိုင်းဖြစ်သည်။"
+    "ပစ္စည်းစာရင်း ဇယားကို ဖုန်း (၄၈၀px အောက်) တွင် ဘေးတိုက် ရွှေ့ကြည့်နိုင်ကြောင်း အရိပ်အမြွက်နှင့် ညာဘက်အစွန်း အရိပ်ဖြင့် ပြထားသည် — ဇယား၊ ကော်လံနှင့် လုပ်ဆောင်ချက်ခလုတ်များ မပြောင်းပါ။",
+    "Sidebar ဖွင့်ထားစဉ် ပိတ်ရန် ခလုတ်တွင် 'ပိတ်မည်' စာသား ထည့်ထားသည်။",
+    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ တွက်ချက်မှုများ အတိုင်းဖြစ်သည်။"
   ],
   "changesEn": [
-    "Analysis now has a break-even card showing the revenue needed to break even, progress toward it, and the margin of safety.",
-    "Monthly fixed costs (rent, salaries) can be entered and edited on the card itself; costs are estimated from current purchase prices, exactly like the profit-estimate card.",
-    "Desktop is unchanged — same colours, labels, routes, and other cards."
+    "On phones (up to 480px) the inventory table now shows a scroll hint and a right-edge fade — the table, columns, and row actions are unchanged.",
+    "The sidebar close button now shows a visible text label while the slide-over is open.",
+    "Desktop is unchanged — same colours, labels, routes, and calculations."
   ]
 }

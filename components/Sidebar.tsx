@@ -105,8 +105,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </div>
           </div>
           {onClose && (
-            <button onClick={onClose} className="lg:hidden p-1 rounded-lg hover:bg-white/5">
+            <button onClick={onClose} aria-label="ပိတ်မည်" className="lg:hidden p-1 rounded-lg hover:bg-white/5 flex flex-col items-center gap-0.5 shrink-0">
               <X size={14} style={{ color: 'rgba(242,237,216,0.4)' }} />
+              <span className="text-[9px] font-bold leading-none" style={{ color: 'rgba(242,237,216,0.4)' }}>ပိတ်မည်</span>
             </button>
           )}
         </div>

@@ -763,7 +763,8 @@ export default function InventoryPage() {
 
       {/* Table */}
       <div className="rounded-3xl border overflow-hidden shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
-        <div className="overflow-x-auto">
+        <div className="st-inv-scroll-hint hidden items-center justify-between gap-2 px-4 pt-3 text-[10px] font-bold" style={{ color: 'var(--ink-light)' }}><span>ဘေးတိုက် ရွှေ့၍ ကြည့်နိုင်သည်</span><span aria-hidden="true">→</span></div>
+        <div className="overflow-x-auto st-inv-scroll">
           <table className="w-full min-w-[700px]">
             <thead>
               <tr className="border-b" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
