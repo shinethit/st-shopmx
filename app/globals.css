@@ -238,6 +238,12 @@ html.dark .sticky { background-color: var(--bg) !important; border-color: var(--
      fades its right edge so the sideways scroll is visible. */
   .st-inv-scroll-hint { display: flex !important; }
   .st-inv-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); }
+  /* Monthly summary table scroll affordance (v3.7, phones
+     only): same pattern as the v3.6 inventory affordance —
+     the hint above the table shows only here, and the table
+     scroll wrapper fades its right edge. */
+  .st-analysis-scroll-hint { display: flex !important; }
+  .st-analysis-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%); }
 }
 
 button, a, [class*="transition"] {

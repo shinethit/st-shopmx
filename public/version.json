@@ -1,15 +1,17 @@
 {
-  "version": "3.6",
-  "buildNumber": 18,
+  "version": "3.7",
+  "buildNumber": 19,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ပစ္စည်းစာရင်း ဇယားကို ဖုန်း (၄၈၀px အောက်) တွင် ဘေးတိုက် ရွှေ့ကြည့်နိုင်ကြောင်း အရိပ်အမြွက်နှင့် ညာဘက်အစွန်း အရိပ်ဖြင့် ပြထားသည် — ဇယား၊ ကော်လံနှင့် လုပ်ဆောင်ချက်ခလုတ်များ မပြောင်းပါ။",
-    "Sidebar ဖွင့်ထားစဉ် ပိတ်ရန် ခလုတ်တွင် 'ပိတ်မည်' စာသား ထည့်ထားသည်။",
-    "Desktop တွင် ဘာမှ မပြောင်းပါ — အရောင်၊ စာသား၊ လမ်းကြောင်း၊ တွက်ချက်မှုများ အတိုင်းဖြစ်သည်။"
+    "Analysis တွင် နောက်ဆုံး ၁၂ လ ရောင်းအားနှင့် ခန့်မှန်း အမြတ် ဇယား၊ အမျိုးအစားအလိုက် ရောင်းရငွေ၊ သုံးလပတ် စွမ်းဆောင်ရည်၊ လစဉ် အကျဉ်းချုပ် ဇယားနှင့် အဓိက အချက်အလက်များ ကတ်အသစ်များ ထည့်ထားသည်။",
+    "KPI ကတ်များတွင် ယခင်ကာလနှင့် နှိုင်းယှဉ်သည့် ပြောင်းလဲမှု ပြထားသည် — ယနေ့အတွက် မနေ့က၊ ရက်သတ္တပတ်အတွက် ယခင်ရက်သတ္တပတ်၊ လအတွက် ယခင်လ ဖြစ်သည်။",
+    "အမြတ်နှင့် အမြတ်နှုန်းကို ခန့်မှန်းခြေအဖြစ် လက်ရှိ ဝယ်ဈေးဖြင့် တွက်ပြီး ခွင့်ပြုချက်ရှိသူသာ မြင်ရသည်။",
+    "Desktop တွင် ရှိပြီးသား ဇယားများနှင့် ကတ်များ မပြောင်းပါ — KPI ကတ်များတွင် နှိုင်းယှဉ်မှုစာကြောင်း တစ်ခုသာ ထပ်တိုးသည်။"
   ],
   "changesEn": [
-    "On phones (up to 480px) the inventory table now shows a scroll hint and a right-edge fade — the table, columns, and row actions are unchanged.",
-    "The sidebar close button now shows a visible text label while the slide-over is open.",
-    "Desktop is unchanged — same colours, labels, routes, and calculations."
+    "Analysis now has new cards: a 12-month revenue vs estimated-profit trend, revenue by category, quarterly performance, a monthly summary table, and key insights.",
+    "KPI cards now show the change vs the previous period — yesterday for today, the previous week for this week, and the previous month for this month.",
+    "Profit and margin are estimates from current purchase prices and are visible only with the cost permission.",
+    "Desktop keeps the existing charts and cards unchanged — only a comparison line is added to the KPI cards."
   ]
 }

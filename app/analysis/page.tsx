@@ -7,7 +7,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend,
+  ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend, ComposedChart,
 } from 'recharts';
 import {
   format, startOfMonth, endOfMonth, eachDayOfInterval,
@@ -304,6 +304,183 @@ function exportStaffReport(sales: { createdAt: number; total: number; createdBy:
   exportCSV(rows, filename);
 }
 
+// ── Analysis upgrade (v3.7) pure helpers ─────────────────────
+type StSaleRow = { createdAt: number; total: number; isReturn?: boolean; items: { productId: string; price: number; quantity: number; isBatch?: boolean; batchSize?: number }[] };
+type StMonthRow = { key: string; label: string; revenue: number; cost: number | null; profit: number | null; orders: number };
+type StQuarterRow = { key: string; label: string; revenue: number; cost: number | null; profit: number | null; orders: number };
+type StCategoryRow = { name: string; value: number };
+type StInsightInput = { hasHistory: boolean; revenueDeltaText: string | null; topCategory: StCategoryRow | null; topCategoryShare: number | null; categoryTotal: number; bestMonth: StMonthRow | null; bestQuarter: StQuarterRow | null; marginNow: number | null; marginPrev: number | null; canViewCosts: boolean };
+
+function stMonthKey(ts: number): string {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+// Cost of one sale on the profitEstimate rule: current
+// purchase price per product, times quantity times the batch
+// factor, signed -1 for a return row. A product missing from
+// the lookup (deleted) contributes 0, exactly like
+// profitEstimate.
+function stRowCost(sale: StSaleRow, costById: Map<string, number>): number {
+  const sign = sale.isReturn ? -1 : 1;
+  let cost = 0;
+  for (const it of sale.items) {
+    cost += sign * (costById.get(String(it.productId)) ?? 0) * it.quantity * (it.isBatch && it.batchSize ? it.batchSize : 1);
+  }
+  return cost;
+}
+
+// Twelve calendar months ending in the current month,
+// oldest first. Empty months are real rows with 0, never
+// omitted. When costById is null (no view_costs) no cost
+// figure is computed at all: cost/profit stay null.
+function stBucketMonths(sales: StSaleRow[], costById: Map<string, number> | null, nowMs: number): StMonthRow[] {
+  const now = new Date(nowMs);
+  const rows: StMonthRow[] = [];
+  for (let back = 11; back >= 0; back--) {
+    const start = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    let revenue = 0;
+    let cost = 0;
+    let orders = 0;
+    for (const s of sales) {
+      if (s.createdAt < start.getTime() || s.createdAt >= end.getTime()) continue;
+      revenue += s.total;
+      if (!s.isReturn) orders += 1;
+      if (costById) cost += stRowCost(s, costById);
+    }
+    const hasCost = costById !== null;
+    rows.push({ key: stMonthKey(start.getTime()), label: format(start, 'MMM yyyy'), revenue, cost: hasCost ? cost : null, profit: hasCost ? revenue - cost : null, orders });
+  }
+  return rows;
+}
+
+// Four calendar quarters ending in the current quarter,
+// oldest first. The Date constructor carries the year
+// boundary: December sales fall in Q4 of their year,
+// January sales in Q1 of the next.
+function stBucketQuarters(sales: StSaleRow[], costById: Map<string, number> | null, nowMs: number): StQuarterRow[] {
+  const now = new Date(nowMs);
+  const rows: StQuarterRow[] = [];
+  const thisQuarter = Math.floor(now.getMonth() / 3);
+  for (let back = 3; back >= 0; back--) {
+    const start = new Date(now.getFullYear(), thisQuarter * 3 - back * 3, 1);
+    const end = new Date(start.getFullYear(), start.getMonth() + 3, 1);
+    let revenue = 0;
+    let cost = 0;
+    let orders = 0;
+    for (const s of sales) {
+      if (s.createdAt < start.getTime() || s.createdAt >= end.getTime()) continue;
+      revenue += s.total;
+      if (!s.isReturn) orders += 1;
+      if (costById) cost += stRowCost(s, costById);
+    }
+    const hasCost = costById !== null;
+    const q = Math.floor(start.getMonth() / 3) + 1;
+    rows.push({ key: start.getFullYear() + '-Q' + q, label: 'Q' + q + ' ' + start.getFullYear(), revenue, cost: hasCost ? cost : null, profit: hasCost ? revenue - cost : null, orders });
+  }
+  return rows;
+}
+
+// Previous equal-length period for the selected range:
+// month -> previous calendar month, week -> previous
+// Monday-to-Sunday week, today -> yesterday. Returned as
+// [startMs, endMs), end-exclusive like the range queries.
+function stPrevBounds(range: string, nowMs: number): number[] {
+  const now = new Date(nowMs);
+  if (range === 'today') {
+    const start = startOfDay(now).getTime();
+    return [start - 86400000, start];
+  }
+  if (range === 'week') {
+    const start = startOfWeek(now, { weekStartsOn: 1 }).getTime();
+    return [start - 7 * 86400000, start];
+  }
+  const start = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  const end = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  return [start, end];
+}
+
+// Percent change vs the previous period. A previous period
+// of zero (or negative, when returns exceeded sales) shows
+// the em dash, never a division by zero or infinity.
+function stDeltaText(cur: number, prev: number): string | null {
+  if (prev <= 0) return '—';
+  const pct = ((cur - prev) / prev) * 100;
+  if (pct > 0) return '▲ ' + pct.toFixed(1) + '%';
+  if (pct < 0) return '▼ ' + Math.abs(pct).toFixed(1) + '%';
+  return '0.0%';
+}
+
+// Margin percent. Null when profit is gated away or when
+// revenue is zero or negative (undefined, not zero).
+function stMarginPct(profit: number | null, revenue: number): number | null {
+  if (profit === null || revenue <= 0) return null;
+  return (profit / revenue) * 100;
+}
+
+function stMarginText(profit: number | null, revenue: number): string {
+  const m = stMarginPct(profit, revenue);
+  if (m === null) return '—';
+  return m.toFixed(1) + '%';
+}
+
+// Revenue by category over the given sales, from each
+// item's line revenue (price x quantity), signed -1 for
+// return rows. The category comes from the CURRENT product
+// record (sale items carry none); a deleted product lands
+// in the unknown bucket. Sorted highest first.
+function stCategoryRevenue(sales: StSaleRow[], categoryById: Map<string, string>): StCategoryRow[] {
+  const acc: StCategoryRow[] = [];
+  for (const s of sales) {
+    const sign = s.isReturn ? -1 : 1;
+    for (const it of s.items) {
+      const cat = categoryById.get(String(it.productId)) ?? 'အမျိုးအစားမသိ';
+      const line = sign * it.price * it.quantity;
+      const ex = acc.find((row: StCategoryRow) => row.name === cat);
+      if (ex) ex.value += line; else acc.push({ name: cat, value: line });
+    }
+  }
+  acc.sort((a: StCategoryRow, b: StCategoryRow) => b.value - a.value);
+  return acc;
+}
+
+// Key-insight bullets. Every bullet states only what the
+// numbers show; no bullet claims causation. An empty result
+// means the caller shows the honest no-data line instead.
+function stInsightBullets(input: StInsightInput): string[] {
+  const bullets: string[] = [];
+  if (!input.hasHistory) return bullets;
+  if (input.revenueDeltaText === null) {
+    // History still loading: no revenue bullet yet.
+  } else if (input.revenueDeltaText === '—') {
+    bullets.push('ယခင်ကာလတွင် ရောင်းရငွေ မရှိသဖြင့် ယခင်ကာလနှင့် နှိုင်းယှဉ်၍ မရပါ။');
+  } else {
+    bullets.push('ရွေးထားသော ကာလ၏ ရောင်းရငွေ ယခင်ကာလနှင့် နှိုင်းယှဉ်လျှင် ' + input.revenueDeltaText + ' ဖြစ်သည်။');
+  }
+  if (input.topCategory && input.topCategory.value > 0 && input.categoryTotal > 0 && input.topCategoryShare !== null) {
+    bullets.push(input.topCategory.name + ' မှ ရောင်းရငွေ အများဆုံး — ' + input.topCategoryShare + '% (' + input.topCategory.value.toLocaleString() + ' Ks)။');
+  }
+  if (input.bestMonth && input.bestMonth.revenue > 0) {
+    bullets.push('နောက်ဆုံး ၁၂ လတွင် ' + input.bestMonth.label + '၌ ရောင်းရငွေ အများဆုံး (' + input.bestMonth.revenue.toLocaleString() + ' Ks)။');
+  }
+  if (input.bestQuarter && input.bestQuarter.revenue > 0) {
+    bullets.push('နောက်ဆုံး ၄ သုံးလပတ်တွင် ' + input.bestQuarter.label + '၌ ရောင်းရငွေ အများဆုံး (' + input.bestQuarter.revenue.toLocaleString() + ' Ks)။');
+  }
+  if (input.canViewCosts && input.marginNow !== null && input.marginPrev !== null) {
+    const nowText = input.marginNow.toFixed(1);
+    const prevText = input.marginPrev.toFixed(1);
+    if (input.marginNow > input.marginPrev) {
+      bullets.push('အမြတ်နှုန်း ယခင်ကာလထက် တက်လာသည် (' + prevText + '% → ' + nowText + '%)။');
+    } else if (input.marginNow < input.marginPrev) {
+      bullets.push('အမြတ်နှုန်း ယခင်ကာလထက် ကျဆင်းသွားသည် (' + prevText + '% → ' + nowText + '%)။');
+    } else {
+      bullets.push('အမြတ်နှုန်း ယခင်ကာလနှင့် အတူတူဖြစ်သည် (' + nowText + '%)။');
+    }
+  }
+  return bullets;
+}
+
 // ══════════════════════════════════════════════════════════════
 export default function AnalysisPage() {
   const { session } = useAuth();
@@ -345,6 +522,28 @@ export default function AnalysisPage() {
   , [eodDate]);
 
   const products = useLiveQuery(() => db.products.toArray());
+
+  // ── Analysis upgrade (v3.7): 12-month history ─────────────
+  const historyStart = useMemo(() => {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth() - 11, 1).getTime();
+  }, []);
+  const historySales = useLiveQuery(() =>
+    db.sales.where('createdAt').between(historyStart, Date.now()).toArray()
+  , [historyStart]);
+  // Current purchase-price cost lookup, built exactly like
+  // profitEstimate (and skipped entirely without view_costs,
+  // so no cost figure is computed for gated viewers).
+  const costById = useMemo(() => {
+    if (!canViewCosts) return null;
+    return new Map((products || []).map(p => [String(p.id), p.cost || 0]));
+  }, [products, canViewCosts]);
+  // Current category per product. Sale items carry no
+  // category (lib/db.ts SaleItem), so this is the only
+  // source; a product deleted or re-categorised after the
+  // sale is attributed as it stands today (card note).
+  const categoryById = useMemo(() =>
+    new Map((products || []).map(p => [String(p.id), p.category])), [products]);
 
   // ── Sales tab data ─────────────────────────────────────────
   const normalSales = useMemo(() =>
@@ -468,6 +667,72 @@ export default function AnalysisPage() {
   const fixedCostDraftValid = Number.isFinite(fixedCostDraftNum) && fixedCostDraftNum >= 0;
   const avgTx = normalSales.length > 0 ? Math.round(totalRevenue / normalSales.length) : 0;
 
+  // ── Analysis upgrade (v3.7): trend / category / deltas ────
+  const monthlyRows = useMemo(() =>
+    stBucketMonths(historySales || [], costById, Date.now()), [historySales, costById]);
+  const quarterlyRows = useMemo(() =>
+    stBucketQuarters(historySales || [], costById, Date.now()), [historySales, costById]);
+  const categoryRevenue = useMemo(() =>
+    stCategoryRevenue(historySales || [], categoryById), [historySales, categoryById]);
+  const categoryRevenueTotal = useMemo(() =>
+    categoryRevenue.reduce((s, c) => s + c.value, 0), [categoryRevenue]);
+  // Donut slices need positive values; a net-negative
+  // category stays in the legend list below the donut.
+  const categoryPieData = useMemo(() =>
+    categoryRevenue.filter(c => c.value > 0), [categoryRevenue]);
+  const topCategory = categoryRevenue.length > 0 ? categoryRevenue[0] : null;
+  const topCategoryShare = topCategory && categoryRevenueTotal > 0
+    ? Math.round((topCategory.value / categoryRevenueTotal) * 100) : null;
+  const bestMonth = useMemo(() => {
+    let best: StMonthRow | null = null;
+    monthlyRows.forEach(r => { if (r.revenue > 0 && (!best || r.revenue > best.revenue)) best = r; });
+    return best;
+  }, [monthlyRows]);
+  const bestQuarter = useMemo(() => {
+    let best: StQuarterRow | null = null;
+    quarterlyRows.forEach(r => { if (r.revenue > 0 && (!best || r.revenue > best.revenue)) best = r; });
+    return best;
+  }, [quarterlyRows]);
+  const monthlyTotal = useMemo(() => monthlyRows.reduce((acc, r) => ({
+    revenue: acc.revenue + r.revenue,
+    cost: acc.cost + (r.cost ?? 0),
+    profit: acc.profit + (r.profit ?? 0),
+    orders: acc.orders + r.orders,
+  }), { revenue: 0, cost: 0, profit: 0, orders: 0 }), [monthlyRows]);
+  const prevBounds = useMemo(() => stPrevBounds(dateRange, Date.now()), [dateRange]);
+  const prevTotals = useMemo(() => {
+    const inPrev = (historySales || []).filter(s => s.createdAt >= prevBounds[0] && s.createdAt < prevBounds[1]);
+    const prevNormal = inPrev.filter(s => !s.isReturn);
+    const prevRevenue = prevNormal.reduce((s, sale) => s + sale.total, 0);
+    const prevOrders = prevNormal.length;
+    const prevAvg = prevOrders > 0 ? Math.round(prevRevenue / prevOrders) : 0;
+    let prevProfit: number | null = null;
+    let prevRevenueAll = 0;
+    if (costById) {
+      let prevCost = 0;
+      inPrev.forEach(s => { prevRevenueAll += s.total; prevCost += stRowCost(s, costById); });
+      prevProfit = prevRevenueAll - prevCost;
+    }
+    return { revenue: prevRevenue, orders: prevOrders, avg: prevAvg, profit: prevProfit, revenueAll: prevRevenueAll };
+  }, [historySales, prevBounds, costById]);
+  const revenueDeltaText = historySales === undefined ? null : stDeltaText(totalRevenue, prevTotals.revenue);
+  const ordersDeltaText = historySales === undefined ? null : stDeltaText(normalSales.length, prevTotals.orders);
+  const avgDeltaText = historySales === undefined ? null : stDeltaText(avgTx, prevTotals.avg);
+  const marginNow = canViewCosts && profitEstimate ? stMarginPct(profitEstimate.profit, profitEstimate.revenue) : null;
+  const marginPrev = canViewCosts ? stMarginPct(prevTotals.profit, prevTotals.revenueAll) : null;
+  const insightBullets = useMemo(() => stInsightBullets({
+    hasHistory: (historySales || []).length > 0,
+    revenueDeltaText,
+    topCategory,
+    topCategoryShare,
+    categoryTotal: categoryRevenueTotal,
+    bestMonth,
+    bestQuarter,
+    marginNow,
+    marginPrev,
+    canViewCosts,
+  }), [historySales, revenueDeltaText, topCategory, topCategoryShare, categoryRevenueTotal, bestMonth, bestQuarter, marginNow, marginPrev, canViewCosts]);
+
   const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     { id: 'sales', label: 'ရောင်းအား', icon: <TrendingUp size={14} /> },
     { id: 'staff', label: 'ဝန်ထမ်း', icon: <Users size={14} /> },
@@ -531,9 +796,9 @@ export default function AnalysisPage() {
 
           {/* KPIs */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 st-stats">
-            <StatCard label="စုစုပေါင်းရောင်းငွေ" value={totalRevenue.toLocaleString()} unit="Ks" color="#2C2420" sub="အမြတ်မဟုတ် — ရောင်းရငွေ စုစုပေါင်း" />
-            <StatCard label="ရောင်းကြိမ်" value={normalSales.length} unit="ကြိမ်" />
-            <StatCard label="ပျမ်းမျှ" value={avgTx.toLocaleString()} unit="Ks/ကြိမ်" color="#8B6B4F" />
+            <StatCard label="စုစုပေါင်းရောင်းငွေ" value={totalRevenue.toLocaleString()} unit="Ks" color="#2C2420" sub={revenueDeltaText ? revenueDeltaText + ' · အမြတ်မဟုတ် — ရောင်းရငွေ စုစုပေါင်း' : 'အမြတ်မဟုတ် — ရောင်းရငွေ စုစုပေါင်း'} />
+            <StatCard label="ရောင်းကြိမ်" value={normalSales.length} unit="ကြိမ်" sub={ordersDeltaText ?? undefined} />
+            <StatCard label="ပျမ်းမျှ" value={avgTx.toLocaleString()} unit="Ks/ကြိမ်" color="#8B6B4F" sub={avgDeltaText ?? undefined} />
             <StatCard label="စာရင်းထဲ ပစ္စည်းမျိုး" value={products?.length || 0} unit="မျိုး" color="#C5A880" />
           </div>
 
@@ -657,6 +922,85 @@ export default function AnalysisPage() {
             </div>
           )}
 
+          {/* Key insights (v3.7) */}
+          <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+            <div className="flex items-center gap-2 mb-5">
+              <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><TrendingUp size={16} /></div>
+              <h3 className="font-display italic text-lg">အဓိက အချက်အလက်များ</h3>
+            </div>
+            {insightBullets.length === 0 ? (
+              <p className="text-xs font-bold opacity-60">ဒေတာ မရှိသေးပါ — POS မှာ ရောင်းပြီးမှ ဤနေရာတွင် ပေါ်မည်။</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {insightBullets.map((b, i) => (
+                  <li key={i} className="text-xs font-bold opacity-60">• {b}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 12-month trend + revenue by category (v3.7) */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+              <div className="flex items-center gap-2 mb-5">
+                <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><TrendingUp size={16} /></div>
+                <h3 className="font-display italic text-lg">{canViewCosts ? 'နောက်ဆုံး ၁၂ လ ရောင်းအားနှင့် ခန့်မှန်း အမြတ်' : 'နောက်ဆုံး ၁၂ လ ရောင်းအား'}</h3>
+              </div>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={monthlyRows}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(44,36,32,0.05)" />
+                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }}
+                      tickFormatter={v => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : String(v)} />
+                    <Tooltip contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
+                      formatter={(v: number | undefined) => [(v ?? 0).toLocaleString() + ' Ks']} />
+                    <Legend />
+                    <Line type="monotone" dataKey="revenue" name="ရောင်းရငွေ" stroke="#8B6B4F" strokeWidth={2} dot={false} />
+                    {canViewCosts && <Line type="monotone" dataKey="profit" name="ခန့်မှန်း အမြတ်" stroke="#2C2420" strokeWidth={2} dot={false} />}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              {canViewCosts && (
+                <p className="text-[9px] font-bold mt-3 opacity-50">ခန့်မှန်းခြေ — လက်ရှိ ဝယ်ဈေးဖြင့် တွက်သည် · Return များ နှုတ်ပြီး တွက်သည်</p>
+              )}
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+              <div className="flex items-center gap-2 mb-5">
+                <div className="p-2 bg-[#8B6B4F]/10 rounded-xl text-[#8B6B4F]"><PieIcon size={16} /></div>
+                <h3 className="font-display italic text-lg">အမျိုးအစားအလိုက် ရောင်းရငွေ (နောက်ဆုံး ၁၂ လ)</h3>
+              </div>
+              {categoryPieData.length === 0 ? (
+                <div className="py-12 text-center opacity-20 italic font-display text-xl">ဒေတာ မရှိသေးပါ</div>
+              ) : (
+                <div className="h-40">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={categoryPieData} cx="50%" cy="50%" innerRadius={45} outerRadius={65} paddingAngle={6} dataKey="value">
+                        {categoryPieData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                      </Pie>
+                      <Tooltip contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
+                        formatter={(v: number | undefined) => [(v ?? 0).toLocaleString() + ' Ks']} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              <div className="mt-3 space-y-1.5">
+                {categoryRevenue.map((cat, i) => (
+                  <div key={cat.name} className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: COLORS[i % COLORS.length] }} />
+                      <span className="text-[10px] font-black opacity-50 truncate max-w-[100px]">{cat.name}</span>
+                    </div>
+                    <span className="font-mono font-black text-xs whitespace-nowrap">{categoryRevenueTotal > 0 ? Math.round((cat.value / categoryRevenueTotal) * 100) : 0}% · {cat.value.toLocaleString()} Ks</span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[9px] font-bold mt-3 opacity-50">အမျိုးအစားကို လက်ရှိ ပစ္စည်းမှတ်တမ်းအတိုင်း တွက်သည် — ရောင်းပြီးမှ အမျိုးအစား ပြောင်းခဲ့လျှင် အသစ်အတိုင်း ပါမည်။ ဖျက်ထားသော ပစ္စည်းများ 'အမျိုးအစားမသိ' တွင် ပါမည်။</p>
+            </div>
+          </div>
+
           {/* Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* Monthly trend */}
@@ -709,6 +1053,87 @@ export default function AnalysisPage() {
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Quarterly performance (v3.7) */}
+          <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+            <div className="flex items-center gap-2 mb-5">
+              <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><BarChart2 size={16} /></div>
+              <h3 className="font-display italic text-lg">သုံးလပတ် စွမ်းဆောင်ရည် (နောက်ဆုံး ၄ သုံးလပတ်)</h3>
+            </div>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={quarterlyRows}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(44,36,32,0.05)" />
+                  <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }}
+                    tickFormatter={v => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : String(v)} />
+                  <Tooltip contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
+                    formatter={(v: number | undefined) => [(v ?? 0).toLocaleString() + ' Ks']} />
+                  <Legend />
+                  <Bar dataKey="revenue" name="ရောင်းရငွေ" fill="#8B6B4F" radius={[3, 3, 0, 0]} />
+                  {canViewCosts && <Line type="monotone" dataKey="profit" name="ခန့်မှန်း အမြတ်" stroke="#2C2420" strokeWidth={2} dot={false} />}
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+            {canViewCosts && (
+              <p className="text-[9px] font-bold mt-3 opacity-50">ခန့်မှန်းခြေ — လက်ရှိ ဝယ်ဈေးဖြင့် တွက်သည် · Return များ နှုတ်ပြီး တွက်သည်</p>
+            )}
+          </div>
+
+          {/* Monthly summary table (v3.7) */}
+          <div className="bg-white p-5 rounded-2xl border border-[#2C2420]/10 shadow-sm">
+            <div className="flex items-center gap-2 mb-5">
+              <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><Calendar size={16} /></div>
+              <h3 className="font-display italic text-lg">လစဉ် အကျဉ်းချုပ် (နောက်ဆုံး ၁၂ လ)</h3>
+            </div>
+            <div className="st-analysis-scroll-hint hidden items-center justify-between gap-2 pb-2 text-[10px] font-bold" style={{ color: 'var(--ink-light)' }}><span>ဘေးတိုက် ရွှေ့၍ ကြည့်နိုင်သည်</span><span aria-hidden="true">→</span></div>
+            <div className="overflow-x-auto st-analysis-scroll">
+              <table className="w-full min-w-[560px]">
+                <thead>
+                  <tr className="text-left">
+                    <th className="py-2 px-3 text-[10px] font-black uppercase tracking-widest opacity-40">လ</th>
+                    <th className="py-2 px-3 text-right text-[10px] font-black uppercase tracking-widest opacity-40">ရောင်းရငွေ (Ks)</th>
+                    {canViewCosts && (
+                      <>
+                        <th className="py-2 px-3 text-right text-[10px] font-black uppercase tracking-widest opacity-40">ခန့်မှန်း အမြတ် (Ks)</th>
+                        <th className="py-2 px-3 text-right text-[10px] font-black uppercase tracking-widest opacity-40">အမြတ်နှုန်း</th>
+                      </>
+                    )}
+                    <th className="py-2 px-3 text-right text-[10px] font-black uppercase tracking-widest opacity-40">ရောင်းကြိမ်</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#2C2420]/5">
+                  {monthlyRows.map(row => (
+                    <tr key={row.key}>
+                      <td className="py-2 px-3 text-xs font-bold">{row.label}</td>
+                      <td className="py-2 px-3 text-right font-mono text-xs font-bold">{row.revenue.toLocaleString()}</td>
+                      {canViewCosts && (
+                        <>
+                          <td className="py-2 px-3 text-right font-mono text-xs font-bold">{(row.profit ?? 0).toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right font-mono text-xs font-bold">{stMarginText(row.profit, row.revenue)}</td>
+                        </>
+                      )}
+                      <td className="py-2 px-3 text-right font-mono text-xs font-bold">{row.orders}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-[#2C2420]/5">
+                    <td className="py-2 px-3 text-xs font-black">စုစုပေါင်း</td>
+                    <td className="py-2 px-3 text-right font-mono text-xs font-black">{monthlyTotal.revenue.toLocaleString()}</td>
+                    {canViewCosts && (
+                      <>
+                        <td className="py-2 px-3 text-right font-mono text-xs font-black">{monthlyTotal.profit.toLocaleString()}</td>
+                        <td className="py-2 px-3 text-right font-mono text-xs font-black">{stMarginText(monthlyTotal.profit, monthlyTotal.revenue)}</td>
+                      </>
+                    )}
+                    <td className="py-2 px-3 text-right font-mono text-xs font-black">{monthlyTotal.orders}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            {canViewCosts && (
+              <p className="text-[9px] font-bold mt-3 opacity-50">ခန့်မှန်းခြေ — လက်ရှိ ဝယ်ဈေးဖြင့် တွက်သည် · Return များ နှုတ်ပြီး တွက်သည်</p>
+            )}
           </div>
 
           {/* Top products */}
