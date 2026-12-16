@@ -133,7 +133,7 @@ export default function ReturnsPage() {
     const needs = expandDeductions(remainingItems, (id: string) => allProducts?.find((p: Product) => String(p.id) === String(id)));
     for (const need of needs) {
       const p = await db.products.get(need.productId);
-      if (p && !p.isService) { await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(need.productId, need.amount, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
+      if (p && !p.isService) { await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(String(need.productId), need.amount, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
     }
     if (sale.customerId) {
       const cust = await db.customers.get(sale.customerId);
