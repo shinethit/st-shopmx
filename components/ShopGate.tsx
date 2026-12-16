@@ -9,7 +9,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/lib/db';
 import { useAuth } from '@/hooks/use-auth';
-import { isFirebaseConfigured } from '@/lib/firebase';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { photoSrc } from '@/lib/cloudinary';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -63,7 +63,7 @@ function EntryScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const configured = isFirebaseConfigured();
+  const configured = isSupabaseConfigured();
   const online = typeof navigator === 'undefined' ? true : navigator.onLine;
 
   const submit = async (e: React.FormEvent) => {
@@ -414,7 +414,7 @@ export function BindingScreen({ onDone }: { onDone: () => void }) {
       if (shop) {
         // Section 3.1 orphan-account recovery retry: re-create the shop
         // doc first if it is missing, before uploading any rows.
-        await syncMod.ensureShopDoc(shop.uid, shop.shopName || shop.email, shop.email);
+        await syncMod.ensureShopDoc(shop.shopName || shop.email);
         await syncMod.uploadLocalData(shop.uid, (done, total) => setProgress({ done, total }));
       }
       setUploadState('done');
@@ -438,7 +438,7 @@ export function BindingScreen({ onDone }: { onDone: () => void }) {
         const syncMod = await import('@/lib/sync');
         const probe = await syncMod.probeShopHasData(shop.uid);
         if (!probe.hasShopDoc) {
-          await syncMod.ensureShopDoc(shop.uid, shop.shopName || shop.email, shop.email);
+          await syncMod.ensureShopDoc(shop.shopName || shop.email);
         }
       }
       setUploadState('later');

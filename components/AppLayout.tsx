@@ -211,13 +211,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       } catch (err) {
         console.warn('Migration failed:', err);
       }
-      // v2.5 auth upgrade (section 3.8): clears legacy local users /
+      // Supabase cutover upgrade: clears legacy local users /
       // authSessions rows behind a marker, AFTER the legacy migration
       // (which may still copy them) and BEFORE module detection and
       // before any gate renders.
       try {
         const syncMod = await import('@/lib/sync');
-        await syncMod.runFirebaseAuthUpgrade();
+        await syncMod.runSupabaseAuthUpgrade();
       } catch (err) {
         console.warn('Auth upgrade clear failed (will retry next launch):', err);
       }
