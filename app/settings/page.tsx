@@ -185,6 +185,9 @@ export default function SettingsPage() {
   const [versionMsg, setVersionMsg] = useState<string | null>(null);
   const [versionError, setVersionError] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const backupFileRef = useRef<HTMLInputElement>(null);
+  const canImportBackup = session?.role === 'admin' || (session?.permissions || []).indexOf('manage_users') !== -1;
   const [photoMsg, setPhotoMsg] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Loyalty drafts (v2.7): text drafts committed ONLY by the
@@ -385,7 +388,7 @@ export default function SettingsPage() {
       if (res.lockedUntil) {
         return setPinMsg({ type: 'error', text: 'PIN ၅ ကြိမ် မှားထားသည် — သော့ခတ်ထားသည်။ Master Admin မှ သော့ဖွင့်နိုင်သည်။' });
       }
-      return setPinMsg({ type: 'error', text: 'လက်ရှိ PIN မမှန်ပါ' });
+      return setPinMsg({ type: 'error', text: res.error ?? 'လက်ရှိ PIN မမှန်ပါ' });
     }
     setPinMsg({ type: 'ok', text: 'PIN ပြောင်းလဲပြီးပါပြီ' });
     setCurrentPin(''); setNewPin(''); setConfirmPin('');
@@ -458,11 +461,13 @@ export default function SettingsPage() {
   const exportBackup = async () => {
     try {
       const out: Record<string, unknown[]> = {};
+      const counts: Record<string, number> = {};
       for (const table of db.tables) {
         if (table.name === 'users' || table.name === 'authSessions') continue;
         out[table.name] = await table.toArray();
+        counts[table.name] = out[table.name].length;
       }
-      const blob = new Blob([JSON.stringify({ version: '3.2', exportedAt: new Date().toISOString(), tables: out }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ version: '3.2', exportedAt: new Date().toISOString(), tables: out, counts }, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -473,6 +478,38 @@ export default function SettingsPage() {
     } catch {
       setBackupMsg('ဒေတာ မိတ္တူ ထုတ်၍ မရပါ။');
     }
+  };
+
+  const importBackupFile = async (file: File) => {
+    setBackupMsg(null);
+    let data: unknown;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      setBackupMsg('Backup ဖိုင် ဖတ်၍ မရပါ — JSON ဖိုင် ဖြစ်ရမည်။');
+      return;
+    }
+    const syncMod = await import('@/lib/sync');
+    const valid = syncMod.validateBackup(data);
+    if (!valid.ok) {
+      setBackupMsg(valid.error ?? 'Backup ဖိုင် ပုံစံ မမှန်ပါ။');
+      return;
+    }
+    if (!confirm('Backup မှတ်တမ်း ' + (valid.total ?? 0).toLocaleString() + ' ခုဖြင့် လက်ရှိဆိုင်ဒေတာ အားလုံးကို အစားထိုးမည်။ Backup တွင် မပါသော မှတ်တမ်းများ ဖျက်မည်။ ဆက်လုပ်မည်လား?')) return;
+    setBackupBusy(true);
+    try {
+      const res = await syncMod.importBackup(data);
+      if (!res.ok) {
+        setBackupMsg(res.error ?? 'Backup သွင်း၍ မရပါ။');
+      } else if ((res.pending ?? 0) > 0) {
+        setBackupMsg('Backup သွင်းပြီးပါပြီ — မှတ်တမ်း ' + (res.imported ?? 0).toLocaleString() + ' ခု၊ ဖျက်မှတ်တမ်း ' + (res.tombstoned ?? 0).toLocaleString() + ' ခု။ Cloud သို့ ပို့ရန် ' + (res.pending ?? 0).toLocaleString() + ' ခု ကျန်သည် — အင်တာနက်ရလျှင် အလိုအလျောက် ပို့မည်။');
+      } else {
+        setBackupMsg('Backup သွင်းပြီးပါပြီ — မှတ်တမ်း ' + (res.imported ?? 0).toLocaleString() + ' ခု၊ ဖျက်မှတ်တမ်း ' + (res.tombstoned ?? 0).toLocaleString() + ' ခု။ Cloud သို့ ပို့ပြီးပါပြီ။');
+      }
+    } catch {
+      setBackupMsg('Backup သွင်း၍ မရပါ။');
+    }
+    setBackupBusy(false);
   };
 
   return (
@@ -979,7 +1016,7 @@ export default function SettingsPage() {
                   <button onClick={() => openUserModal(user)}
                     className="p-2 hover:bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><Edit2 size={14} /></button>
                   {user.lockedUntil && user.lockedUntil > Date.now() && (
-                    <button onClick={async () => { const m = await import('@/lib/sync'); await m.unlockStaffMember(user.id!); }}
+                    <button onClick={async () => { const m = await import('@/lib/sync'); const r = await m.unlockStaffMember(user.id!); if (!r.ok) alert(r.error ?? 'သော့ဖွင့်၍ မရပါ'); }}
                       className="p-2 hover:bg-amber-50 text-amber-500 rounded-xl" title="သော့ဖွင့်မည်" aria-label="သော့ဖွင့်မည်"><Lock size={14} /></button>
                   )}
                   <button onClick={async () => {
@@ -1106,13 +1143,23 @@ export default function SettingsPage() {
         </div>
       </Section>
 
-      {/* 7c. Data Backup (DQ-12, export only) */}
+      {/* 7c. Data Backup (export + admin import) */}
       <Section icon={<Download size={18} />} title="ဒေတာ မိတ္တူ (Backup)">
-        <p className="text-[9px] font-bold opacity-50 leading-relaxed">လုပ်ငန်းဒေတာ ဇယားအားလုံး (ပစ္စည်း၊ ရောင်းချမှု၊ ဝယ်သူ၊ အကြွေး၊ လခ၊ သင်တန်း အပါအဝင်) ကို JSON ဖိုင်အဖြစ် ထုတ်ယူနိုင်သည်။ ဝန်ထမ်းအချက်အလက်နှင့် လော့ဂ်အင် အချက်အလက်များ မပါဝင်ပါ။ ဒေတာ ပြန်သွင်းခြင်း (Import) မရသေးပါ — မိတ္တူကို ဖိုင်အဖြစ် သိမ်းထားပါ။</p>
+        <p className="text-[9px] font-bold opacity-50 leading-relaxed">လုပ်ငန်းဒေတာ ဇယားအားလုံး (ပစ္စည်း၊ ရောင်းချမှု၊ ဝယ်သူ၊ အကြွေး၊ လခ၊ သင်တန်း အပါအဝင်) ကို JSON ဖိုင်အဖြစ် ထုတ်ယူနိုင်သည်။ ဝန်ထမ်းအချက်အလက်နှင့် လော့ဂ်အင် အချက်အလက်များ မပါဝင်ပါ။{canImportBackup ? ' Backup ပြန်သွင်းလျှင် လက်ရှိဒေတာ အားလုံးကို အစားထိုးမည်။' : ''}</p>
         <button onClick={() => { void exportBackup(); }}
           className="w-full py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
           ဒေတာ မိတ္တူ ထုတ်မည် (JSON)
         </button>
+        {canImportBackup && (
+          <React.Fragment>
+            <input ref={backupFileRef} type="file" accept="application/json,.json" className="hidden"
+              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importBackupFile(f); }} />
+            <button onClick={() => backupFileRef.current?.click()} disabled={backupBusy}
+              className="w-full py-3 border-2 border-dashed border-[#2C2420]/15 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420]/60 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors disabled:opacity-40">
+              {backupBusy ? 'သွင်းနေသည်…' : 'Backup ပြန်သွင်းမည် (JSON)'}
+            </button>
+          </React.Fragment>
+        )}
         {backupMsg && (<p className="text-[9px] font-bold opacity-60 leading-relaxed">{backupMsg}</p>)}
       </Section>
 

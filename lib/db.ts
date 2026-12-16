@@ -422,7 +422,7 @@ export interface VoucherItem {
 
 export interface User {
   id?: string;
-  staffId?: string;          // Firestore staff doc id (staff_<username>); absent on legacy rows cleared at upgrade
+  staffId?: string;          // Supabase staff_profiles.id (uuid); absent on legacy rows cleared at upgrade
   username: string;
   role: 'admin' | 'cashier' | 'manager';
   permissions: string[];
@@ -441,7 +441,7 @@ export interface User {
 export interface SyncQueueEntry {
   id?: number;
   table: string;             // Dexie table name
-  uid: string;               // Firestore doc id
+  uid: string;               // sync document uid (shop_documents.uid)
   op: 'upsert' | 'delete';
   createdAt: number;
   attempts: number;
@@ -476,7 +476,7 @@ export interface Expense {
 export interface AuthSession {
   id?: number;
   staffId: string;           // staff doc id, or '__owner__' for the provisional owner identity
-  shopUid: string;           // Firebase Auth UID of the signed-in shop
+  shopUid: string;           // Supabase shop_id (uuid) of the signed-in shop
   loginAt: number;
 }
 
@@ -538,6 +538,8 @@ export interface CashMovement {
   customerName?: string;
   createdBy: string;
   createdAt: number;
+  uid?: string;              // sync identity — Dexie hook assigns (phase 2: now synced)
+  updatedAt?: number;
 }
 
 // Stock logs (v2.7, refund design section 9.1): APPEND-ONLY audit
@@ -545,7 +547,7 @@ export interface CashMovement {
 // update/delete code path may exist for this table. POS checkout,
 // returns restock, voucher intake and PO receive are NOT logged
 // here — each already has a source document. costAtWriteOff is a
-// snapshot because Product.cost is mutable. Local-only: not synced.
+// snapshot because Product.cost is mutable. Synced since phase 2.
 export interface StockLog {
   id?: number;
   productId: string;
@@ -566,6 +568,8 @@ export interface StockLog {
   takeUid?: string;
   createdBy: string;
   createdAt: number;
+  uid?: string;              // sync identity — Dexie hook assigns (phase 2: now synced)
+  updatedAt?: number;
 }
 
 // Stock takes (v2.8): header + lines. A take freezes the system
@@ -687,7 +691,7 @@ export interface AppSettings {
   taxPct: number;
   taxEnabled: boolean;
   barcodeEnabled: boolean;   // show/require barcode in inventory
-  cloudShopId: string;       // Firebase Auth UID of the bound shop ('' = never bound)
+  cloudShopId: string;       // Supabase shop_id (uuid) of the bound shop ('' = never bound)
   uid?: string;
   updatedAt?: number;
 }
@@ -1044,7 +1048,7 @@ export const db: PosDatabase = new PosDatabase(); // v2.5: sync outbox hooks fol
 // it gone) and the entry is harmless. Download-path writes set
 // syncHookState.suppressed so remote rows never re-queue.
 export const syncHookState = { suppressed: false };
-export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments', 'stockTakes', 'stockTakeLines'];
+export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments', 'stockTakes', 'stockTakeLines', 'cashMovements', 'stockLogs'];
 let syncUidCounter = 0;
 export function newSyncUid(): string {
   try {

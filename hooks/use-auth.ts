@@ -1,27 +1,30 @@
 'use client';
 
-// Auth provider (v2.5, sections 3.1-3.4, 7.1-7.3 as amended by
-// DQ-8: sign-in is MANDATORY). Two levels: (1) the shop signs in
-// with email + password (Firebase Auth, email/password ONLY — no
-// Google anywhere); (2) a staff member is picked and verifies an
-// 8-digit PIN against the Dexie staff mirror. The Dexie session row
-// keeps ONLY staffId + shopUid + loginAt; username, role and
-// permissions are derived LIVE from the mirror row on every render,
-// so a permission edit or deactivation takes effect immediately and
-// a deleted staff member's live session ends at once. A
-// never-signed-in device sees ONLY the shop entry screen: no shop
-// data, no old PIN login, no bypass. Offline, a bound device is
-// admitted to the staff picker from the cached shop identity and the
-// PIN check against the mirror; shop screens open only after a PIN
-// verifies. The provisional owner identity exists ONLY for a
-// signed-in shop before the first staff doc exists.
-import React, { useState, useEffect, useCallback, createContext, useContext, type ReactNode } from 'react';
+// Auth provider (phase 2 Supabase adapter; flow from v2.5 sections
+// 3.1-3.4, 7.1-7.3 as amended by DQ-8: sign-in is MANDATORY). Two
+// levels: (1) the shop owner signs in with email + password
+// (Supabase Auth, email/password ONLY — no Google anywhere) and the
+// device binds to the owner's shop_id; (2) a staff member is picked
+// and verifies an 8-digit PIN — online against the staff-login Edge
+// Function (which mints the staff session sync runs under), offline
+// against the device-local PIN hash in the Dexie mirror. The Dexie
+// session row keeps ONLY staffId + shopUid (shop_id) + loginAt;
+// username, role and permissions are derived LIVE from the mirror
+// row on every render, so a permission edit or deactivation takes
+// effect immediately and a deleted staff member's live session ends
+// at once. A never-signed-in device sees ONLY the shop entry
+// screen. Offline, a bound device is admitted to the staff picker
+// from the cached shop identity and the PIN check against the
+// mirror; shop screens open only after a PIN verifies. The
+// provisional owner identity exists ONLY for a signed-in shop
+// before the first staff profile exists.
+import React, { useState, useEffect, useCallback, useRef, createContext, useContext, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type AuthSession, type User, getActiveSession, saveStaffSession, clearStaffSessions, saveSettings, getSettings } from '@/lib/db';
-import { isFirebaseConfigured } from '@/lib/firebase';
+import { getOwnerClient, getStaffClient, isSupabaseConfigured } from '@/lib/supabase';
 
 export interface ShopIdentity {
-  uid: string;
+  uid: string; // shop_id (uuid), not the owner auth user id
   email: string;
   emailVerified: boolean;
   shopName: string;
@@ -75,8 +78,10 @@ const ALL_PERMISSIONS = ['pos', 'view_reports', 'edit_inventory', 'manage_users'
 const CACHED_IDENTITY_KEY = 'st-pos:shop-identity';
 const FRESH_SHOP_PREFIX = 'st-pos:fresh-shop:';
 const UPLOAD_STATE_PREFIX = 'st-pos:upload-state:';
+const NOT_CONFIGURED = 'Cloud ဆက်တင် မပြီးသေးပါ — env vars များ ထည့်ပြီးမှ ပြန်စမ်းပါ။';
 
 interface CachedIdentity { uid: string; email: string; }
+interface OwnerUser { id: string; email: string | null; emailVerified: boolean; }
 
 function readCachedIdentity(): CachedIdentity | null {
   try {
@@ -129,15 +134,25 @@ async function isBoundUid(uid: string): Promise<boolean> {
 }
 
 function friendlyAuthError(err: unknown): string {
-  const code = (typeof err === 'object' && err !== null && 'code' in err) ? String((err as { code: unknown }).code) : '';
-  if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' || code === 'auth/wrong-password' || code === 'auth/invalid-email') {
+  const message = err instanceof Error ? err.message : String(err || '');
+  const m = message.toLowerCase();
+  if (m.indexOf('invalid login credentials') !== -1 || m.indexOf('invalid email') !== -1) {
     return 'Email သို့မဟုတ် Password မမှန်ပါ။';
   }
-  if (code === 'auth/too-many-requests') return 'အကြိမ်များစွာ ကြိုးစားထားသည် — ခဏနေ၍ ပြန်ကြိုးစားပါ။';
-  if (code === 'auth/network-request-failed') return 'အင်တာနက် မရှိပါ — ချိတ်ဆက်၍ ပြန်ကြိုးစားပါ။';
-  if (code === 'auth/email-already-in-use') return 'ထို Email ဖြင့် အကောင့် ရှိနေပြီးဖြစ်သည်။';
-  if (code === 'auth/weak-password') return 'Password အနည်းဆုံး ၈ လုံး ဖြစ်ရမည်။';
-  if (err instanceof Error && err.message) return err.message;
+  if (m.indexOf('email not confirmed') !== -1) return 'Email အတည်ပြုခြင်း မပြီးသေးပါ — Email ထဲက လင့်ခ်ကို နှိပ်ပါ။';
+  if (m.indexOf('already registered') !== -1 || m.indexOf('already been registered') !== -1) {
+    return 'ထို Email ဖြင့် အကောင့် ရှိနေပြီးဖြစ်သည်။';
+  }
+  if (m.indexOf('password should be at least') !== -1 || m.indexOf('weak password') !== -1) {
+    return 'Password အနည်းဆုံး ၈ လုံး ဖြစ်ရမည်။';
+  }
+  if (m.indexOf('rate limit') !== -1 || m.indexOf('too many') !== -1) {
+    return 'အကြိမ်များစွာ ကြိုးစားထားသည် — ခဏနေ၍ ပြန်ကြိုးစားပါ။';
+  }
+  if (m.indexOf('fetch') !== -1 || m.indexOf('network') !== -1) {
+    return 'အင်တာနက် မရှိပါ — ချိတ်ဆက်၍ ပြန်ကြိုးစားပါ။';
+  }
+  if (message) return message;
   return 'ဝင်ရောက်၍ မရပါ — ပြန်ကြိုးစားပါ။';
 }
 
@@ -149,12 +164,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [shopState, setShopState] = useState<ShopState>('loading');
   const [shopDocState, setShopDocState] = useState<'unknown' | 'exists' | 'missing'>('unknown');
   const [switchNeeded, setSwitchNeeded] = useState<{ fromUid: string; toUid: string } | null>(null);
-  const [pendingUser, setPendingUser] = useState<{ uid: string; email: string | null; emailVerified: boolean } | null>(null);
+  const [pendingUser, setPendingUser] = useState<OwnerUser | null>(null);
   const [uploadStateValue, setUploadStateValue] = useState<UploadState>('unknown');
   const [staffPulled, setStaffPulled] = useState(false);
   const [staffSnapshotReceived, setStaffSnapshotReceived] = useState(false);
   const [switchEmails, setSwitchEmails] = useState<{ fromEmail: string; toEmail: string } | null>(null);
   const [showBinding, setShowBinding] = useState(false);
+  // Owner id already fully handled (sign-in call + auth listener both
+  // fire); reset on sign-out / shop switch so the next sign-in runs.
+  const handledOwnerRef = useRef<string | null>(null);
+  // Shop name from an in-flight sign-up, so the auth listener racing
+  // ahead of signUpShop still creates the shop with the right name.
+  const pendingShopNameRef = useRef<string | null>(null);
 
   const settingsRow = useLiveQuery(() => db.settings.toCollection().first());
   const staffListLive = useLiveQuery(() => db.users.toArray());
@@ -190,152 +211,169 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; if (unsubscribe) unsubscribe(); };
   }, []);
 
-  const handleSignedIn = useCallback(async (user: { uid: string; email: string | null; emailVerified: boolean }) => {
-    const uid = user.uid;
+  const enterCachedOffline = useCallback(async (cached: CachedIdentity) => {
+    setShop({ uid: cached.uid, email: cached.email, emailVerified: false, shopName: cached.email.split('@')[0] || '' });
+    setShopState('cached-offline');
+    setShopDocState('exists');
+    // B1: start sync on the cached-offline path too, with the
+    // mirror-authoritative flag (B2) — without this, currentShopUid
+    // stays null, the outbox never drains, staff operations refuse,
+    // and no poll/online listeners are installed. The cycle no-ops
+    // offline and drains on reconnect (after staff PIN login mints
+    // the staff session).
+    try {
+      const syncMod = await import('@/lib/sync');
+      await syncMod.startSync(cached.uid, { localMirrorAuthoritative: true });
+      setStaffSnapshotReceived(syncMod.isStaffSnapshotReceived());
+    } catch { /* sync starts again on next trigger */ }
+    setStaffPulled(true);
+    setUploadStateValue(readUploadState(cached.uid));
+  }, []);
+
+  // Resolves (or creates) the owner's shop and binds the device to
+  // its shop_id. Returns the shop_id, or null when resolution failed
+  // (offline with no usable cache, or a shop switch is pending).
+  const handleSignedIn = useCallback(async (user: OwnerUser, opts?: { shopName?: string }): Promise<string | null> => {
+    if (handledOwnerRef.current === user.id) return null;
     const email = user.email || '';
     let boundUid = '';
     try {
       const s = await db.settings.toCollection().first();
       boundUid = s?.cloudShopId || '';
     } catch { /* ignore */ }
-    const identity: ShopIdentity = { uid, email, emailVerified: user.emailVerified, shopName: email.split('@')[0] || '' };
+    let resolved: { id: string; name: string } | null = null;
+    try {
+      const syncMod = await import('@/lib/sync');
+      const hint = opts?.shopName || pendingShopNameRef.current || email.split('@')[0] || 'My Shop';
+      resolved = await syncMod.ensureShopDoc(hint);
+    } catch { resolved = null; }
+    pendingShopNameRef.current = null;
+    if (!resolved) {
+      // Shop lookup needs the network. A bound device with a cached
+      // identity for this owner keeps working offline; anything else
+      // goes back to the entry screen.
+      const cached = readCachedIdentity();
+      if (cached && cached.email === email && (await isBoundUid(cached.uid))) {
+        await enterCachedOffline(cached);
+      } else {
+        setShopState('signed-out');
+      }
+      return null;
+    }
+    const shopId = resolved.id;
+    handledOwnerRef.current = user.id;
+    const identity: ShopIdentity = { uid: shopId, email, emailVerified: user.emailVerified, shopName: resolved.name };
     setShop(identity);
     setShopState('signed-in');
-    if (boundUid && boundUid !== uid) {
-      setPendingUser({ uid, email: user.email, emailVerified: user.emailVerified });
-      setSwitchNeeded({ fromUid: boundUid, toUid: uid });
+    if (boundUid && boundUid !== shopId) {
+      setPendingUser(user);
+      setSwitchNeeded({ fromUid: boundUid, toUid: shopId });
       // D4: the switch screen shows emails, never raw UIDs. The cached
       // identity still holds the OLD shop here (it is overwritten
       // below, after this branch), so it is the bound shop's email.
       const cachedForSwitch = readCachedIdentity();
       setSwitchEmails({ fromEmail: cachedForSwitch?.email || '', toEmail: email });
       setShopDocState('unknown');
-      return;
+      return null;
     }
     setPendingUser(null);
     setSwitchNeeded(null);
     setSwitchEmails(null);
-    writeCachedIdentity({ uid, email });
-    try { await saveSettings({ cloudShopId: uid }); } catch { /* binding marker is best-effort; the gate re-checks */ }
+    writeCachedIdentity({ uid: shopId, email });
+    try { await saveSettings({ cloudShopId: shopId }); } catch { /* binding marker is best-effort; the gate re-checks */ }
     try {
       const syncMod = await import('@/lib/sync');
-      await syncMod.startSync(uid);
+      await syncMod.startSync(shopId);
       await syncMod.waitForInitialPull(20000);
       setStaffSnapshotReceived(syncMod.isStaffSnapshotReceived());
     } catch { /* sync starts again on next trigger */ }
     setStaffPulled(true);
-    if (boundUid === uid) {
+    if (boundUid === shopId) {
       setShopDocState('exists');
     } else {
       try {
         const syncMod = await import('@/lib/sync');
-        const probe = await syncMod.probeShopHasData(uid);
+        const probe = await syncMod.probeShopHasData(shopId);
         setShopDocState(probe.hasShopDoc ? 'exists' : 'missing');
-        if (!probe.hasStaff) writeFreshShop(uid, true);
+        if (!probe.hasStaff) writeFreshShop(shopId, true);
       } catch {
         setShopDocState('unknown');
       }
     }
-    setUploadStateValue(readUploadState(uid));
+    setUploadStateValue(readUploadState(shopId));
     try {
       const cm = await import('@/lib/cloudinary');
-      void cm.startPhotoMigrationIfNeeded(uid);
+      void cm.startPhotoMigrationIfNeeded(shopId);
     } catch { /* migration retries from Settings */ }
-  }, []);
+    return shopId;
+  }, [enterCachedOffline]);
 
   const resolveInitialShop = useCallback(async () => {
-    if (!isFirebaseConfigured()) {
+    if (!isSupabaseConfigured()) {
       setShopState('signed-out');
       return;
     }
     try {
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      try {
-        await Promise.race([
-          ((authMod as unknown as { authStateReady?: (auth: unknown) => Promise<unknown> }).authStateReady?.(auth) ?? Promise.resolve()),
-          new Promise(resolve => setTimeout(resolve, 8000)),
-        ]);
-      } catch { /* timeout: fall through to the cached-identity check */ }
-      const user = auth.currentUser;
+      const client = getOwnerClient();
+      const { data } = client ? await client.auth.getSession() : { data: { session: null } };
+      const user = data.session?.user;
       if (user) {
-        await handleSignedIn({ uid: user.uid, email: user.email, emailVerified: user.emailVerified });
+        await handleSignedIn({
+          id: user.id,
+          email: user.email ?? null,
+          emailVerified: Boolean(user.email_confirmed_at),
+        });
         return;
       }
       const cached = readCachedIdentity();
       if (cached && (await isBoundUid(cached.uid))) {
-        setShop({ uid: cached.uid, email: cached.email, emailVerified: false, shopName: cached.email.split('@')[0] || '' });
-        setShopState('cached-offline');
-        setShopDocState('exists');
-        // B1: start sync on the cached-offline path too, with the
-        // mirror-authoritative flag (B2) — without this, currentShopUid
-        // stays null, the outbox never drains, staff operations refuse,
-        // and no online/offline listeners are installed. The call
-        // no-ops offline and drains on reconnect.
-        try {
-          const syncMod = await import('@/lib/sync');
-          await syncMod.startSync(cached.uid, { localMirrorAuthoritative: true });
-          setStaffSnapshotReceived(syncMod.isStaffSnapshotReceived());
-        } catch { /* sync starts again on next trigger */ }
-        setStaffPulled(true);
-        setUploadStateValue(readUploadState(cached.uid));
+        await enterCachedOffline(cached);
         return;
       }
       setShopState('signed-out');
     } catch {
       const cached = readCachedIdentity();
-      if (cached) {
-        const bound = await isBoundUid(cached.uid).catch(() => false);
-        if (bound) {
-          setShop({ uid: cached.uid, email: cached.email, emailVerified: false, shopName: cached.email.split('@')[0] || '' });
-          setShopState('cached-offline');
-          setShopDocState('exists');
-          // B1: start sync on the cached-offline path too (same reason
-          // as the branch above: currentShopUid, outbox, listeners).
-          try {
-            const syncMod = await import('@/lib/sync');
-            await syncMod.startSync(cached.uid, { localMirrorAuthoritative: true });
-            setStaffSnapshotReceived(syncMod.isStaffSnapshotReceived());
-          } catch { /* sync starts again on next trigger */ }
-          setStaffPulled(true);
-          setUploadStateValue(readUploadState(cached.uid));
-          return;
-        }
+      if (cached && (await isBoundUid(cached.uid).catch(() => false))) {
+        await enterCachedOffline(cached);
+        return;
       }
       setShopState('signed-out');
     }
-  }, [handleSignedIn]);
+  }, [handleSignedIn, enterCachedOffline]);
 
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
     void (async () => {
       await resolveInitialShop();
-      if (cancelled) return;
-      if (!isFirebaseConfigured()) return;
-      try {
-        const fb = await import('@/lib/firebase');
-        const auth = await fb.getFirebaseAuth();
-        const authMod = await import('firebase/auth');
-        unsubscribe = authMod.onAuthStateChanged(auth, (u) => {
-          void (async () => {
-            if (cancelled) return;
-            if (u) {
-              await handleSignedIn({ uid: u.uid, email: u.email, emailVerified: u.emailVerified });
-            } else if (typeof navigator !== 'undefined' && navigator.onLine) {
-              await clearStaffSessions();
-              clearCachedIdentity();
-              setShop(null);
-              setShopState('signed-out');
-              setSessionRow(null);
-              setShopDocState('unknown');
-              setSwitchNeeded(null);
-              setSwitchEmails(null);
-            }
-          })();
-        });
-      } catch { /* listener is best-effort */ }
+      if (cancelled || !isSupabaseConfigured()) return;
+      const client = getOwnerClient();
+      if (!client) return;
+      const { data } = client.auth.onAuthStateChange((event, session) => {
+        void (async () => {
+          if (cancelled) return;
+          if ((event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') && session?.user) {
+            // TODO: PASSWORD_RECOVERY lands signed-in; a set-new-
+            // password screen does not exist yet.
+            await handleSignedIn({
+              id: session.user.id,
+              email: session.user.email ?? null,
+              emailVerified: Boolean(session.user.email_confirmed_at),
+            });
+          } else if (event === 'SIGNED_OUT' && typeof navigator !== 'undefined' && navigator.onLine) {
+            handledOwnerRef.current = null;
+            await clearStaffSessions();
+            clearCachedIdentity();
+            setShop(null);
+            setShopState('signed-out');
+            setSessionRow(null);
+            setShopDocState('unknown');
+            setSwitchNeeded(null);
+            setSwitchEmails(null);
+          }
+        })();
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
     })();
     return () => {
       cancelled = true;
@@ -345,12 +383,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInShop = useCallback(async (email: string, password: string) => {
     try {
-      if (!isFirebaseConfigured()) return { ok: false, error: 'Firebase is not configured on this device yet.' };
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      const cred = await authMod.signInWithEmailAndPassword(auth, email.trim(), password);
-      await handleSignedIn({ uid: cred.user.uid, email: cred.user.email, emailVerified: cred.user.emailVerified });
+      if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
+      const client = getOwnerClient();
+      if (!client) return { ok: false, error: NOT_CONFIGURED };
+      const { data, error } = await client.auth.signInWithPassword({ email: email.trim(), password });
+      if (error || !data.user) return { ok: false, error: friendlyAuthError(error) };
+      await handleSignedIn({
+        id: data.user.id,
+        email: data.user.email ?? null,
+        emailVerified: Boolean(data.user.email_confirmed_at),
+      });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: friendlyAuthError(err) };
@@ -359,39 +401,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpShop = useCallback(async (email: string, password: string, shopName: string) => {
     try {
-      if (!isFirebaseConfigured()) return { ok: false, error: 'Firebase is not configured on this device yet.' };
+      if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
       // B7: shop name is required — no signup attempt without it.
       if (!shopName.trim()) return { ok: false, error: 'ဆိုင်အမည် ဖြည့်ပါ' };
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      const cred = await authMod.createUserWithEmailAndPassword(auth, email.trim(), password);
-      try { await authMod.sendEmailVerification(cred.user); } catch { /* reminder is dismissible; verification is not required */ }
-      try {
-        const syncMod = await import('@/lib/sync');
-        await syncMod.ensureShopDoc(cred.user.uid, shopName.trim() || email.trim(), email.trim());
-      } catch { /* shop doc is created again on first sync */ }
-      await handleSignedIn({ uid: cred.user.uid, email: cred.user.email, emailVerified: cred.user.emailVerified });
+      const client = getOwnerClient();
+      if (!client) return { ok: false, error: NOT_CONFIGURED };
+      pendingShopNameRef.current = shopName.trim();
+      const { data, error } = await client.auth.signUp({ email: email.trim(), password });
+      if (error) {
+        pendingShopNameRef.current = null;
+        return { ok: false, error: friendlyAuthError(error) };
+      }
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        pendingShopNameRef.current = null;
+        return { ok: false, error: 'ထို Email ဖြင့် အကောင့် ရှိနေပြီးဖြစ်သည်။' };
+      }
+      if (!data.session || !data.user) {
+        // Server autoconfirm is expected on; without a session the
+        // owner must confirm by email before the shop can be created.
+        pendingShopNameRef.current = null;
+        return { ok: false, error: 'Email အတည်ပြုရန် လိုအပ်သည် — Email ထဲက လင့်ခ်ကို နှိပ်ပြီးမှ ဝင်ပါ။' };
+      }
+      const shopId = await handleSignedIn({
+        id: data.user.id,
+        email: data.user.email ?? null,
+        emailVerified: Boolean(data.user.email_confirmed_at),
+      }, { shopName: shopName.trim() });
       try {
         const local = await getSettings();
         if (local.shopName === 'My Shop') await saveSettings({ shopName: shopName.trim() });
       } catch { /* best-effort: the sidebar falls back to the email/shop name */ }
-      writeFreshShop(cred.user.uid, true);
-      writeUploadState(cred.user.uid, 'pending');
-      setUploadStateValue('pending');
+      if (shopId) {
+        writeFreshShop(shopId, true);
+        writeUploadState(shopId, 'pending');
+        setUploadStateValue('pending');
+      }
       return { ok: true };
     } catch (err) {
+      pendingShopNameRef.current = null;
       return { ok: false, error: friendlyAuthError(err) };
     }
   }, [handleSignedIn]);
 
   const sendResetEmail = useCallback(async (email: string) => {
     try {
-      if (!isFirebaseConfigured()) return { ok: false, error: 'Firebase is not configured on this device yet.' };
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      await authMod.sendPasswordResetEmail(auth, email.trim());
+      if (!isSupabaseConfigured()) return { ok: false, error: NOT_CONFIGURED };
+      const client = getOwnerClient();
+      if (!client) return { ok: false, error: NOT_CONFIGURED };
+      const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      if (error) return { ok: false, error: friendlyAuthError(error) };
       return { ok: true };
     } catch (err) {
       return { ok: false, error: friendlyAuthError(err) };
@@ -400,17 +460,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const sendVerificationEmail = useCallback(async () => {
     try {
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      const user = auth.currentUser;
-      if (!user) return { ok: false, error: 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ' };
-      await authMod.sendEmailVerification(user);
+      const client = getOwnerClient();
+      if (!client) return { ok: false, error: NOT_CONFIGURED };
+      const { data } = await client.auth.getUser();
+      const email = data.user?.email || shop?.email;
+      if (!email) return { ok: false, error: 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ' };
+      const { error } = await client.auth.resend({ type: 'signup', email });
+      if (error) return { ok: false, error: friendlyAuthError(error) };
       return { ok: true };
     } catch (err) {
       return { ok: false, error: friendlyAuthError(err) };
     }
-  }, []);
+  }, [shop]);
 
   const selectStaff = useCallback(async (staffId: string, pin: string) => {
     if (!shop) return { ok: false, error: 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ' };
@@ -441,15 +502,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionRow(row);
   }, [shop, staffList, shopState, staffSnapshotReceived]);
 
-  const switchStaff = useCallback(async () => {
+  const endStaffSession = useCallback(async () => {
     await clearStaffSessions();
     setSessionRow(null);
+    // The staff sync session ends with the staff session; queued
+    // writes wait for the next staff login instead of pushing under
+    // the previous member's identity.
+    try { await getStaffClient()?.auth.signOut(); } catch { /* local state already cleared */ }
   }, []);
 
+  const switchStaff = useCallback(async () => {
+    await endStaffSession();
+  }, [endStaffSession]);
+
   const logout = useCallback(async () => {
-    await clearStaffSessions();
-    setSessionRow(null);
-  }, []);
+    await endStaffSession();
+  }, [endStaffSession]);
 
   const signOutShop = useCallback(async () => {
     await clearStaffSessions();
@@ -458,12 +526,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const syncMod = await import('@/lib/sync');
       syncMod.stopSync();
     } catch { /* ignore */ }
-    try {
-      const fb = await import('@/lib/firebase');
-      const auth = await fb.getFirebaseAuth();
-      const authMod = await import('firebase/auth');
-      await authMod.signOut(auth);
-    } catch { /* local state below still clears */ }
+    try { await getStaffClient()?.auth.signOut(); } catch { /* local state below still clears */ }
+    try { await getOwnerClient()?.auth.signOut(); } catch { /* local state below still clears */ }
+    handledOwnerRef.current = null;
     clearCachedIdentity();
     setShop(null);
     setShopState('signed-out');
@@ -488,11 +553,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const triggerUpload = useCallback(async () => {
     // B1: allowed in 'cached-offline' as well as 'signed-in'. Offline
     // it fails gracefully through the catch below, with an error
-    // message, instead of refusing before any attempt is made.
+    // message, instead of refusing before any attempt is made. The
+    // queued rows push once a staff session exists.
     if (!shop || (shopState !== 'signed-in' && shopState !== 'cached-offline')) return { ok: false, error: 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ' };
     try {
       const syncMod = await import('@/lib/sync');
-      await syncMod.ensureShopDoc(shop.uid, shop.shopName || shop.email, shop.email);
+      await syncMod.ensureShopDoc(shop.shopName || shop.email);
       await syncMod.uploadLocalData(shop.uid);
       writeUploadState(shop.uid, 'done');
       setUploadStateValue('done');
@@ -510,14 +576,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       syncMod.stopSync();
       await syncMod.wipeForShopSwitch();
     } catch { /* wipe is best-effort; the gate re-checks */ }
+    try { await getStaffClient()?.auth.signOut(); } catch { /* ignore */ }
     clearCachedIdentity();
+    handledOwnerRef.current = null;
     setSessionRow(null);
     setSwitchNeeded(null);
     setSwitchEmails(null);
     setStaffSnapshotReceived(false);
     setPendingUser(null);
     setStaffPulled(false);
-    await handleSignedIn({ uid: pending.uid, email: pending.email, emailVerified: pending.emailVerified });
+    await handleSignedIn(pending);
   }, [pendingUser, handleSignedIn]);
 
   const cancelShopSwitch = useCallback(async () => {

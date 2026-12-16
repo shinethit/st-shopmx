@@ -2,25 +2,152 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ── Identity ──────────────────────────────────────────────────
+    // One Firebase Auth identity per shop: request.auth.uid IS the
+    // shop id. There is still NO per-staff distinction server-side
+    // (staff PIN/role/permission gates are client-side); see
+    // docs/staff-auth-server-enforcement.md for the target design.
+    // This ruleset hardens what one shop identity may write so a
+    // compromised/misused shop session cannot corrupt structure,
+    // escalate plan, delete the shop doc, or park arbitrary data.
     function signedIn() { return request.auth != null; }
     function isShop(shopId) { return signedIn() && request.auth.uid == shopId; }
 
-    // Shop doc: only the owning UID. Create allowed only as self (uid == doc id).
+    // Collections the sync engine actually writes (lib/sync.ts
+    // SYNC_TABLES, collection name = Dexie table name). 'users'
+    // syncs to 'staff'; 'settings' to meta/settings. Anything else
+    // is denied — the app has no other Firestore path.
+    function isSyncCollection(collection) {
+      return collection in [
+        'products', 'sales', 'customers', 'vouchers', 'expenses',
+        'credits', 'creditPayments', 'priceLogs', 'suppliers',
+        'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs',
+        'diningTables', 'quotations', 'feePlans', 'students',
+        'feeBills', 'feePayments', 'courses', 'courseBatches',
+        'enrollments', 'stockTakes', 'stockTakeLines'
+      ];
+    }
+
+    // serializeRow() always stamps uid (= doc id) and a numeric
+    // updatedAt (device ms). Allow generous future skew for offline
+    // device clocks; reject absurd values that would poison LWW
+    // forever (a far-future updatedAt wins every conflict).
+    function validSyncStamp(data, docId) {
+      return data.uid == docId
+        && data.updatedAt is number
+        && data.updatedAt > 0
+        && data.updatedAt < request.time.toMillis() + 7 * 24 * 60 * 60 * 1000;
+    }
+
+    // Base64 photo bytes are stripped before upload
+    // (stripForUpload BASE64_FIELDS); a payload carrying them is
+    // not from the sync engine and risks oversized docs. 'pin'
+    // (plaintext) is likewise stripped for staff rows.
+    function noStrippedFields(data) {
+      return !data.keys().hasAny(['imageBase64', 'photoBase64', 'shopLogo', 'kpayQrImage', 'pin', 'synced']);
+    }
+
+    // ── Shop doc ──────────────────────────────────────────────────
+    // ensureShopDoc() creates it once with exactly this shape and
+    // the app never updates or deletes it. Allow create with that
+    // shape, allow update only with ownerUid/plan/createdAt pinned
+    // (no self-service plan escalation), never allow delete.
     match /shops/{shopId} {
-      allow read, write: if isShop(shopId);
+      allow get: if isShop(shopId);
+      allow create: if isShop(shopId)
+        && request.resource.data.keys().hasOnly(['ownerUid', 'shopName', 'email', 'plan', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerUid == shopId
+        && request.resource.data.plan == 'free'
+        && request.resource.data.shopName is string
+        && request.resource.data.shopName.size() <= 200
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 200
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isShop(shopId)
+        && request.resource.data.keys().hasOnly(['ownerUid', 'shopName', 'email', 'plan', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.plan == resource.data.plan
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.shopName is string
+        && request.resource.data.shopName.size() <= 200
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 200;
+      allow delete: if false;
     }
 
-    // Everything under a shop: only that shop's UID. No per-staff distinction
-    // is possible server-side in this phase (one Firebase identity per shop);
-    // staff-level gates are enforced locally (see design §4.6 honesty note).
+    // ── Staff docs ────────────────────────────────────────────────
+    // Shape from createStaffMember/updateStaffMember + serializeRow
+    // (lib/sync.ts, lib/db.ts User). Doc id is staff_<username>
+    // (lib/pin.ts staffDocId) and uid/staffId mirror it. PIN itself
+    // never travels; only PBKDF2 salt/hash. NOTE: hashes remain
+    // readable by any device signed in as the shop — that exposure
+    // ends only with per-staff identity (design doc phase 2).
+    function validStaff(data, docId) {
+      return data.keys().hasOnly([
+          'staffId', 'username', 'role', 'permissions', 'pinSalt',
+          'pinHash', 'pinKdf', 'pinIterations', 'lockedUntil',
+          'active', 'lastLoginAt', 'createdAt', 'updatedAt', 'uid'
+        ])
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 64
+        && data.role in ['admin', 'manager', 'cashier']
+        && data.permissions is list
+        && data.permissions.size() <= 9
+        && data.permissions.hasOnly([
+          'pos', 'view_reports', 'edit_inventory', 'manage_users',
+          'view_costs', 'apply_discount', 'delete_sales',
+          'manage_credits', 'manage_expenses'
+        ])
+        && data.active is bool
+        && data.createdAt is number
+        && validSyncStamp(data, docId)
+        && (!('staffId' in data) || data.staffId == docId)
+        && (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 64))
+        && (!('pinKdf' in data) || data.pinKdf == 'pbkdf2-sha256')
+        && (!('pinIterations' in data) || (data.pinIterations is int && data.pinIterations >= 100000))
+        && (!('lockedUntil' in data) || data.lockedUntil is number)
+        && (!('lastLoginAt' in data) || data.lastLoginAt is number);
+    }
+
+    match /shops/{shopId}/staff/{docId} {
+      allow get, list: if isShop(shopId);
+      allow create, update: if isShop(shopId)
+        && docId.matches('staff_.+')
+        && validStaff(request.resource.data, docId);
+      // Staff deletion is a real app path (deleteStaffMember).
+      // Last-admin protection stays client-side until phase 2.
+      allow delete: if isShop(shopId);
+    }
+
+    // ── Settings doc ──────────────────────────────────────────────
+    // Single doc meta/settings; the app never deletes it.
+    match /shops/{shopId}/meta/{docId} {
+      allow get: if isShop(shopId) && docId == 'settings';
+      allow create, update: if isShop(shopId)
+        && docId == 'settings'
+        && request.resource.data.keys().size() <= 128
+        && validSyncStamp(request.resource.data, 'settings')
+        && noStrippedFields(request.resource.data);
+      allow delete: if false;
+    }
+
+    // ── Business sync collections ─────────────────────────────────
     match /shops/{shopId}/{collection}/{docId} {
-      allow read, write: if isShop(shopId);
-    }
-    match /shops/{shopId}/{collection}/{docId}/{sub=**} {
-      allow read, write: if isShop(shopId);
+      allow get, list: if isShop(shopId) && isSyncCollection(collection);
+      allow create, update: if isShop(shopId)
+        && isSyncCollection(collection)
+        && request.resource.data.keys().size() <= 128
+        && validSyncStamp(request.resource.data, docId)
+        && noStrippedFields(request.resource.data);
+      allow delete: if isShop(shopId) && isSyncCollection(collection);
     }
 
-    // Deny-by-default tail (preserves the v2.1 placeholder's posture).
+    // No subcollections: docPath() in lib/sync.ts is exactly
+    // shops/{uid}/{collection}/{docId}. Everything deeper, and
+    // everything outside shops/{ownUid}, falls to deny-by-default.
     match /{document=**} {
       allow read, write: if false;
     }
