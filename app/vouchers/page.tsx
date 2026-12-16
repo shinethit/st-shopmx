@@ -566,7 +566,7 @@ export default function VouchersPage() {
       {/* Create Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60" onClick={closeModal} />
+          <div className="absolute inset-0 bg-black/60" onClick={() => closeModal()} />
           <div className="relative w-full max-w-5xl h-[95dvh] sm:h-[90vh] rounded-3xl flex flex-col overflow-hidden shadow-2xl border"
             style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}>
 
@@ -576,7 +576,7 @@ export default function VouchersPage() {
               <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>
                 ပစ္စည်းအဝင် ဘောက်ချာအသစ်
               </h2>
-              <button onClick={closeModal} className="p-2 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}>
+              <button onClick={() => closeModal()} className="p-2 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}>
                 <X size={22} />
               </button>
             </div>

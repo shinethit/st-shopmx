@@ -1030,7 +1030,7 @@ export default function PosPage() {
       // Check + credit + deductions + conversion share ONE
       // transaction (R5): a failed in-transaction check rolls the
       // whole credit back, so no compensation write is needed.
-      await db.transaction('rw', db.products, db.credits, db.quotations, db.customers, db.cashMovements, db.creditPayments, async () => {
+      await db.transaction('rw', [db.products, db.credits, db.quotations, db.customers, db.cashMovements, db.creditPayments], async () => {
         for (const need of needs) {
           const p = await db.products.get(need.productId);
           if (!p || p.stock < need.amount) { alert('"' + need.label + '" လက်ကျန်မှာ ' + (p?.stock ?? 0) + ' သာရှိပါသည်။'); throw new Error('STOCK_CHECK_FAILED'); }
