@@ -17,8 +17,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      # Advisory only: tsc currently reports pre-existing errors on
-      # main, so a hard gate would fail every run. This step surfaces
-      # type errors without blocking the build.
       - run: npx tsc --noEmit
-        continue-on-error: true
+        
